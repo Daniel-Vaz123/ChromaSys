@@ -161,28 +161,43 @@ class ProcesadorImagen:
             self.imagen_cv = self.imagen_cv[h_inicio:h_fin, w_inicio:w_fin]
 
     # Genero una representación visual del conjunto de Mandelbrot iterando sobre el plano complejo
-    def generar_fractal(self, cx=-0.5, cy=0.0, zoom=1.0, max_iter=40):
+    def generar_fractal(self, cx=-0.5, cy=0.0, zoom=1.0, max_iter=None):
         self.guardar_estado()
-        
+
+        # Iteraciones adaptativas: más zoom → más detalle matemático necesario
+        # Fórmula: base 80 + escala logarítmica del nivel de zoom
+        if max_iter is None:
+            max_iter = int(80 + 50 * np.log2(max(zoom, 1.0)))
+            max_iter = min(max_iter, 512)   # techo para no colapsar el CPU
+
         # Calculo el ancho visual del plano algebraico según el nivel de zoom
         rango_x = 3.0 / zoom
         rango_y = 3.0 / zoom
-        
-        x_min, x_max = cx - rango_x/2, cx + rango_x/2
-        y_min, y_max = cy - rango_y/2, cy + rango_y/2
-        
+
+        x_min, x_max = cx - rango_x / 2, cx + rango_x / 2
+        y_min, y_max = cy - rango_y / 2, cy + rango_y / 2
+
         # Genero una malla de vectores en el espacio complejo definido
-        x, y = np.ogrid[x_min:x_max:400j, y_min:y_max:400j]
+        # 500j da una resolución de 500×500 — buen equilibrio calidad/velocidad
+        x, y = np.ogrid[x_min:x_max:500j, y_min:y_max:500j]
         c = x + 1j * y
-        z = c
-        
-        fractal = np.zeros(z.shape, dtype=np.uint8)
-        
-        # Itero la ecuación base del fractal de Mandelbrot: z(n+1) = z(n)^2 + C
+        z = c.copy()
+
+        # Mapa de escape: guarda en qué iteración cada punto "escapa" del radio 2
+        escape = np.full(z.shape, max_iter, dtype=np.float32)
+
         for i in range(max_iter):
-            z = z**2 + c
-            mask = np.abs(z) < 2
-            fractal[mask] = i * (255 // max_iter)
-            
+            mask = np.abs(z) < 2.0
+            z[mask] = z[mask] ** 2 + c[mask]
+            # Registra la iteración de escape solo la primera vez que el punto sale
+            escaped_now = mask & (np.abs(z) >= 2.0)
+            escape[escaped_now] = i
+
+        # Normaliza a uint8 para el mapa de color
+        fractal = (escape / max_iter * 255).astype(np.uint8)
+
         # Aplico un mapa de color sobre los resultados matemáticos para visualizarlos
         self.imagen_cv = cv2.applyColorMap(fractal, cv2.COLORMAP_TURBO)
+
+        # Devuelve los límites del plano complejo para que la vista pueda mapear clics
+        return x_min, x_max, y_min, y_max

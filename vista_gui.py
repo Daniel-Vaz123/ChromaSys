@@ -3,12 +3,15 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import random
 import math
+import numpy as np
 
 # Importo Matplotlib para el renderizado profesional de matrices en R3
 import matplotlib
 matplotlib.use("TkAgg")
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
+from matplotlib import cm as mpl_cm
+from PIL import Image
 
 # Importo mis motores matemáticos desarrollados previamente
 from logica_color import MotorColor
@@ -17,6 +20,8 @@ from logica_r2 import MotorGeometria
 from logica_r3 import MotorGeometria3D 
 from logica_curvas import MotorCurvas
 from logica_animacion import MotorAnimacion2D
+from logica_orion import MotorOrion
+from logica_crokis import MotorCrokis
 
 # Defino la clase controladora principal de la interfaz gráfica
 class InterfazChromaSys:
@@ -41,6 +46,14 @@ class InterfazChromaSys:
         self.pan_start_y = 0
         self.animando = False
         self.job_animacion = None
+        # Posiciones X de las marcas del suelo (scrolling background)
+        self._suelo_marcas = []
+
+        # Estado de la animación Orion 3D
+        self.orion_animando   = False
+        self.job_orion        = None
+        self.orion_zoom       = 2.5   # rango inicial de la caja espacial (2.5 = vista completa)
+        self.orion_velocidad  = 1.0   # factor de velocidad: 1x = normal, 2x = rápido
         
         # Instancio mis clases lógicas (los cerebros matemáticos)
         self.motor_color = MotorColor()
@@ -50,6 +63,10 @@ class InterfazChromaSys:
         self.motor_curvas = MotorCurvas()
         # Instancio el cerebro lógico encargado del movimiento
         self.motor_animacion = MotorAnimacion2D()
+        # Instancio el motor de la Misión Orion
+        self.motor_orion = MotorOrion()
+        # Instancio el motor del Crokis interactivo
+        self.motor_crokis = MotorCrokis()
         
         # Construyo la base de la interfaz y las pestañas
         self.configurar_estilos()
@@ -66,6 +83,8 @@ class InterfazChromaSys:
         self.frame_r3 = ttk.Frame(self.notebook, style="Tab.TFrame") 
         self.frame_curvas = ttk.Frame(self.notebook, style="Tab.TFrame")
         self.frame_animacion = ttk.Frame(self.notebook, style="Tab.TFrame")
+        self.frame_orion = ttk.Frame(self.notebook, style="Tab.TFrame")
+        self.frame_crokis = ttk.Frame(self.notebook, style="Tab.TFrame")
 
         self.notebook.add(self.frame_color, text='   1. Colores   ')
         self.notebook.add(self.frame_imagen, text='   2. Imágenes   ')
@@ -73,6 +92,8 @@ class InterfazChromaSys:
         self.notebook.add(self.frame_r3, text='   4. Geometría 3D   ') 
         self.notebook.add(self.frame_curvas, text='   5. Curvas   ')
         self.notebook.add(self.frame_animacion, text='   6. Animación   ')
+        self.notebook.add(self.frame_orion, text='   7. Misión Orion 3D   ')
+        self.notebook.add(self.frame_crokis, text='   8. Crokis   ')
         
         # Disparo los métodos constructores de cada sección
         self.construir_menu_color()
@@ -81,48 +102,115 @@ class InterfazChromaSys:
         self.construir_menu_r3()
         self.construir_menu_curvas()
         self.construir_menu_animacion()
+        self.construir_menu_orion()
+        self.construir_menu_crokis()
 
-    # Configuro la identidad visual de los controles
+    # Configuro la identidad visual de los controles — Dark Mode espacial
     def configurar_estilos(self):
         style = ttk.Style()
         if 'clam' in style.theme_names():
             style.theme_use('clam')
-            
-        bg_color = "#F4F6F7"
-        azul_primario = "#2980B9"
-        azul_oscuro = "#154360"
-        azul_claro = "#D6EAF8"
-        texto_oscuro = "#2C3E50"
 
-        style.configure("Main.TFrame", background=bg_color)
-        style.configure("Tab.TFrame", background="white")
-        style.configure("Control.TFrame", background="white")
+        # ── Paleta de colores ─────────────────────────────────────────────────
+        BG_DARK      = "#1A1D23"   # fondo principal (casi negro)
+        BG_PANEL     = "#22262F"   # fondo de paneles y pestañas
+        BG_CARD      = "#2A2F3B"   # fondo de tarjetas / LabelFrames
+        BG_INPUT     = "#1E2229"   # fondo de entradas de texto
+        ACCENT_BLUE  = "#00AEEF"   # azul neón (acento primario)
+        ACCENT_GOLD  = "#F0C040"   # dorado (acento secundario)
+        ACCENT_RED   = "#E05252"   # rojo de peligro
+        ACCENT_DARK  = "#0077A8"   # azul oscuro para hover
+        TEXT_PRIMARY = "#E8EAF0"   # texto principal (casi blanco)
+        TEXT_MUTED   = "#7A8499"   # texto secundario / hints
+        BORDER       = "#3A3F4C"   # bordes sutiles
 
-        style.configure("TLabel", background="white", foreground=texto_oscuro, font=('Segoe UI', 10))
-        style.configure("Header.TLabel", font=('Segoe UI', 16, 'bold'), foreground=azul_primario, background="white")
-        style.configure("SubHeader.TLabel", font=('Segoe UI', 11, 'bold'), foreground=azul_oscuro, background="white")
+        # Actualiza el fondo de la ventana raíz
+        self.root.configure(bg=BG_DARK)
 
-        style.configure("TButton", font=('Segoe UI', 9, 'bold'), foreground="white", background=azul_primario, borderwidth=0, padding=6)
-        style.map("TButton", background=[('active', azul_oscuro)])
-        
-        style.configure("Danger.TButton", background="#E74C3C")
-        style.map("Danger.TButton", background=[('active', "#C0392B")])
+        # ── Frames ────────────────────────────────────────────────────────────
+        style.configure("Main.TFrame",    background=BG_DARK)
+        style.configure("Tab.TFrame",     background=BG_PANEL)
+        style.configure("Control.TFrame", background=BG_PANEL)
 
-        style.configure("Gold.TButton", background="#D4AC0D", foreground="white", font=('Segoe UI', 9, 'bold'))
-        style.map("Gold.TButton", background=[('active', "#B9770E")])
+        # ── Labels ────────────────────────────────────────────────────────────
+        style.configure("TLabel",
+            background=BG_PANEL, foreground=TEXT_PRIMARY,
+            font=('Segoe UI', 10))
+        style.configure("Header.TLabel",
+            font=('Segoe UI', 16, 'bold'),
+            foreground=ACCENT_BLUE, background=BG_PANEL)
+        style.configure("SubHeader.TLabel",
+            font=('Segoe UI', 11, 'bold'),
+            foreground=ACCENT_GOLD, background=BG_PANEL)
 
-        style.configure("Menu.TButton", background="#34495E", font=('Segoe UI', 10, 'bold'))
-        style.map("Menu.TButton", background=[('active', "#2C3E50")])
+        # ── Botones ───────────────────────────────────────────────────────────
+        style.configure("TButton",
+            font=('Segoe UI', 9, 'bold'),
+            foreground=BG_DARK, background=ACCENT_BLUE,
+            borderwidth=0, relief="flat", padding=(8, 5))
+        style.map("TButton",
+            background=[('active', ACCENT_DARK), ('pressed', ACCENT_DARK)],
+            foreground=[('active', "#FFFFFF")])
 
-        style.configure("TNotebook", background=bg_color, borderwidth=0)
-        style.configure("TNotebook.Tab", font=('Segoe UI', 10, 'bold'), padding=[15, 5], background=azul_claro, foreground=azul_oscuro)
-        style.map("TNotebook.Tab", background=[('selected', "white")], foreground=[('selected', azul_primario)])
+        style.configure("Danger.TButton",
+            background=ACCENT_RED, foreground="#FFFFFF",
+            font=('Segoe UI', 9, 'bold'), borderwidth=0, padding=(8, 5))
+        style.map("Danger.TButton",
+            background=[('active', "#B03030"), ('pressed', "#B03030")])
 
-        style.configure("TEntry", fieldbackground="#F8F9F9", foreground=texto_oscuro, borderwidth=1)
-        style.configure("Grupo.TLabelframe", background="white")
-        style.configure("Grupo.TLabelframe.Label", font=('Segoe UI', 10, 'bold'), foreground=azul_oscuro, background="white")
-        
-        style.configure("Radio.TRadiobutton", background="white", font=('Segoe UI', 9, 'bold'), foreground=azul_oscuro)
+        style.configure("Gold.TButton",
+            background=ACCENT_GOLD, foreground=BG_DARK,
+            font=('Segoe UI', 9, 'bold'), borderwidth=0, padding=(8, 5))
+        style.map("Gold.TButton",
+            background=[('active', "#C8A020"), ('pressed', "#C8A020")])
+
+        style.configure("Menu.TButton",
+            background=BG_CARD, foreground=TEXT_PRIMARY,
+            font=('Segoe UI', 10, 'bold'), borderwidth=0, padding=(8, 5))
+        style.map("Menu.TButton",
+            background=[('active', BORDER), ('pressed', BORDER)])
+
+        # ── Notebook (pestañas) ───────────────────────────────────────────────
+        style.configure("TNotebook",
+            background=BG_DARK, borderwidth=0, tabmargins=[2, 4, 0, 0])
+        style.configure("TNotebook.Tab",
+            font=('Segoe UI', 9, 'bold'), padding=[14, 6],
+            background=BG_CARD, foreground=TEXT_MUTED,
+            borderwidth=0)
+        style.map("TNotebook.Tab",
+            background=[('selected', ACCENT_BLUE)],
+            foreground=[('selected', BG_DARK)])
+
+        # ── Entradas de texto ─────────────────────────────────────────────────
+        style.configure("TEntry",
+            fieldbackground=BG_INPUT, foreground=TEXT_PRIMARY,
+            insertcolor=ACCENT_BLUE, borderwidth=1,
+            relief="flat")
+
+        # ── LabelFrames (tarjetas de grupo) ───────────────────────────────────
+        style.configure("Grupo.TLabelframe",
+            background=BG_CARD, bordercolor=BORDER,
+            relief="flat", borderwidth=1)
+        style.configure("Grupo.TLabelframe.Label",
+            font=('Segoe UI', 9, 'bold'),
+            foreground=ACCENT_BLUE, background=BG_CARD)
+
+        # ── Radiobuttons ──────────────────────────────────────────────────────
+        style.configure("Radio.TRadiobutton",
+            background=BG_PANEL, foreground=TEXT_PRIMARY,
+            font=('Segoe UI', 9, 'bold'))
+        style.map("Radio.TRadiobutton",
+            background=[('active', BG_CARD)])
+
+        # ── Scrollbar ─────────────────────────────────────────────────────────
+        style.configure("TScrollbar",
+            background=BG_CARD, troughcolor=BG_DARK,
+            borderwidth=0, arrowcolor=TEXT_MUTED)
+
+        # ── Scale (sliders) ───────────────────────────────────────────────────
+        style.configure("TScale",
+            background=BG_PANEL, troughcolor=BG_CARD,
+            sliderlength=16)
 
     # Valido que los datos ingresados en pantalla sean números enteros correctos
     def validar_entrada_numerica(self, valor_str, min_val, max_val, nombre_campo):
@@ -377,30 +465,137 @@ class InterfazChromaSys:
         self.var_modo_zoom = tk.StringVar(value="in")
         frame_radios = ttk.Frame(lf_efectos, style="Control.TFrame")
         frame_radios.pack(fill='x', padx=10, pady=2)
-        ttk.Radiobutton(frame_radios, text="🔍 Zoom (+)", variable=self.var_modo_zoom, value="in", style="Radio.TRadiobutton").pack(side='left', expand=True)
-        ttk.Radiobutton(frame_radios, text="🔍 Zoom (-)", variable=self.var_modo_zoom, value="out", style="Radio.TRadiobutton").pack(side='left', expand=True)
-        ttk.Label(lf_efectos, text="Izquierdo: Zoom | Derecho: Arrastrar", justify="center", font=('Segoe UI', 8, 'italic'), foreground="#7F8C8D").pack(pady=(2,5))
+        ttk.Radiobutton(frame_radios, text="Zoom (+)", variable=self.var_modo_zoom, value="in", style="Radio.TRadiobutton").pack(side='left', expand=True)
+        ttk.Radiobutton(frame_radios, text="Zoom (-)", variable=self.var_modo_zoom, value="out", style="Radio.TRadiobutton").pack(side='left', expand=True)
+        ttk.Label(
+            lf_efectos,
+            text="Clic izq: zoom in  |  Clic der: zoom out  |  Rueda: zoom suave",
+            justify="center", font=('Segoe UI', 8, 'italic'), foreground="#7F8C8D"
+        ).pack(pady=(2, 5))
 
-        frame_lienzo = tk.Frame(self.frame_cuerpo_img, bg="#D6EAF8", bd=2, relief="groove")
-        frame_lienzo.pack(side='left', expand=True, fill='both', padx=(10, 0)) 
-        self.lbl_imagen_render = tk.Label(frame_lienzo, bg="#D6EAF8")
-        self.lbl_imagen_render.pack(expand=True)
-        
-        self.lbl_imagen_render.bind("<Button-1>", self.click_izquierdo_zoom) 
-        self.lbl_imagen_render.bind("<ButtonPress-3>", self.inicio_paneo) 
-        self.lbl_imagen_render.bind("<ButtonRelease-3>", self.fin_paneo) 
+        # ── Lienzo fractal: Figure de Matplotlib embebida en Tkinter ─────────
+        # Usamos FigureCanvasTkAgg para poder conectar button_press_event y
+        # scroll_event de Matplotlib, que nos dan coordenadas del plano complejo
+        # directamente — sin necesidad de convertir píxeles manualmente.
+        frame_lienzo = tk.Frame(self.frame_cuerpo_img, bg="#1A1D23", bd=2, relief="groove")
+        frame_lienzo.pack(side='left', expand=True, fill='both', padx=(10, 0))
+
+        self.fig_fractal = Figure(figsize=(6, 5), dpi=100, facecolor="#1A1D23")
+        self.ax_fractal  = self.fig_fractal.add_subplot(111)
+        self.ax_fractal.set_axis_off()
+        self.fig_fractal.subplots_adjust(left=0, right=1, top=1, bottom=0)
+
+        self.canvas_fractal_widget = FigureCanvasTkAgg(self.fig_fractal, master=frame_lienzo)
+        self.canvas_fractal_widget.get_tk_widget().pack(expand=True, fill='both')
+
+        # Conecta los eventos del mouse al canvas de Matplotlib
+        self.canvas_fractal_widget.mpl_connect("button_press_event",  self._fractal_on_click)
+        self.canvas_fractal_widget.mpl_connect("scroll_event",        self._fractal_on_scroll)
+
+        # Mantiene compatibilidad con el resto del código que usa lbl_imagen_render
+        # para imágenes normales (no fractal). Lo creamos oculto.
+        self.lbl_imagen_render = tk.Label(frame_lienzo, bg="#1A1D23")
+        # No se hace pack aquí — se muestra/oculta según el modo activo
 
     def iniciar_modo_fractal(self):
-        self.modo_fractal = True
-        self.fractal_cx = -0.5
-        self.fractal_cy = 0.0
-        self.fractal_zoom = 1.0
+        """Resetea el estado y genera el fractal base en el canvas de Matplotlib."""
+        self.modo_fractal  = True
+        self.fractal_cx    = -0.5
+        self.fractal_cy    = 0.0
+        self.fractal_zoom  = 1.0
         self.var_modo_zoom.set("in")
-        self.ejecutar_img_y_actualizar(lambda: self.procesador_img.generar_fractal(self.fractal_cx, self.fractal_cy, self.fractal_zoom))
+        # Oculta la imagen normal si estaba visible
+        self.lbl_imagen_render.pack_forget()
+        # Muestra el canvas de Matplotlib
+        self.canvas_fractal_widget.get_tk_widget().pack(expand=True, fill='both')
+        self._recalcular_y_dibujar_fractal()
+
+    def _recalcular_y_dibujar_fractal(self):
+        """
+        Nucleo matematico: llama al motor, obtiene la imagen BGR de OpenCV,
+        la convierte a RGB y la muestra con imshow en el eje de Matplotlib.
+        Los limites del plano complejo se guardan en self._fractal_extent para
+        que los eventos del mouse puedan convertir coordenadas de pantalla a
+        coordenadas complejas sin calculos adicionales.
+        """
+        limites = self.procesador_img.generar_fractal(
+            self.fractal_cx, self.fractal_cy, self.fractal_zoom
+        )
+        # generar_fractal devuelve (x_min, x_max, y_min, y_max)
+        self._fractal_extent = limites   # (x_min, x_max, y_min, y_max)
+
+        # Convierte BGR (OpenCV) → RGB (Matplotlib)
+        import cv2
+        img_rgb = cv2.cvtColor(self.procesador_img.imagen_cv, cv2.COLOR_BGR2RGB)
+
+        self.ax_fractal.clear()
+        self.ax_fractal.set_axis_off()
+        # extent=[x_min, x_max, y_min, y_max] hace que Matplotlib mapee cada
+        # pixel a su coordenada compleja real — los eventos del mouse devuelven
+        # directamente xdata/ydata en el plano complejo.
+        x_min, x_max, y_min, y_max = limites
+        self.ax_fractal.imshow(
+            img_rgb,
+            origin='lower',
+            extent=[x_min, x_max, y_min, y_max],
+            aspect='auto',
+            interpolation='bilinear'
+        )
+        self.fig_fractal.subplots_adjust(left=0, right=1, top=1, bottom=0)
+        self.canvas_fractal_widget.draw()
+
+    def _fractal_on_click(self, event):
+        """
+        button_press_event de Matplotlib.
+        Boton 1 (izquierdo) → zoom in centrado en el clic.
+        Boton 3 (derecho)   → zoom out centrado en el clic.
+        event.xdata / event.ydata ya estan en coordenadas del plano complejo
+        gracias al extent que configuramos en imshow.
+        """
+        if not self.modo_fractal: return
+        if event.xdata is None or event.ydata is None: return  # clic fuera del eje
+
+        # El nuevo centro es exactamente donde hizo clic el usuario
+        self.fractal_cx = event.xdata
+        self.fractal_cy = event.ydata
+
+        if event.button == 1:   # izquierdo — acercar
+            if self.fractal_zoom < 1e12:
+                self.fractal_zoom *= 2.5
+        elif event.button == 3: # derecho — alejar
+            if self.fractal_zoom > 0.5:
+                self.fractal_zoom /= 2.5
+
+        self._recalcular_y_dibujar_fractal()
+
+    def _fractal_on_scroll(self, event):
+        """
+        scroll_event de Matplotlib — zoom suave con la rueda del raton.
+        Rueda arriba (step > 0) → zoom in.
+        Rueda abajo  (step < 0) → zoom out.
+        El centro del zoom sigue al cursor para una navegacion natural.
+        """
+        if not self.modo_fractal: return
+        if event.xdata is None or event.ydata is None: return
+
+        # Centra el zoom en la posicion del cursor
+        self.fractal_cx = event.xdata
+        self.fractal_cy = event.ydata
+
+        if event.step > 0:
+            if self.fractal_zoom < 1e12:
+                self.fractal_zoom *= 1.5
+        else:
+            if self.fractal_zoom > 0.5:
+                self.fractal_zoom /= 1.5
+
+        self._recalcular_y_dibujar_fractal()
+
+    # Los metodos click_izquierdo_zoom, inicio_paneo y fin_paneo se mantienen
+    # para el modo imagen normal (no fractal). Solo actuan si modo_fractal=False.
 
     def click_izquierdo_zoom(self, event):
-        if not self.modo_fractal: return
-        zoom_in = (self.var_modo_zoom.get() == "in")
+        if self.modo_fractal: return   # el fractal usa _fractal_on_click
         try:
             w = self.lbl_imagen_render.image.width()
             h = self.lbl_imagen_render.image.height()
@@ -412,25 +607,26 @@ class InterfazChromaSys:
             y_min = self.fractal_cy - rango_y / 2
             self.fractal_cx = x_min + nx * rango_x
             self.fractal_cy = y_min + ny * rango_y
-            
-            if zoom_in: 
-                if self.fractal_zoom < 50000.0:  self.fractal_zoom *= 2.0
-            else: 
-                if self.fractal_zoom > 0.5:      self.fractal_zoom /= 2.0
-            self.ejecutar_img_y_actualizar(lambda: self.procesador_img.generar_fractal(self.fractal_cx, self.fractal_cy, self.fractal_zoom))
-        except Exception: pass 
+            zoom_in = (self.var_modo_zoom.get() == "in")
+            if zoom_in:
+                if self.fractal_zoom < 50000.0: self.fractal_zoom *= 2.0
+            else:
+                if self.fractal_zoom > 0.5:     self.fractal_zoom /= 2.0
+            self.ejecutar_img_y_actualizar(
+                lambda: self.procesador_img.generar_fractal(self.fractal_cx, self.fractal_cy, self.fractal_zoom)
+            )
+        except Exception: pass
 
     def inicio_paneo(self, event):
-        if not self.modo_fractal: return
+        if self.modo_fractal: return
         self.pan_start_x = event.x
         self.pan_start_y = event.y
 
     def fin_paneo(self, event):
-        if not self.modo_fractal: return
+        if self.modo_fractal: return
         delta_x_fisico = event.x - self.pan_start_x
         delta_y_fisico = event.y - self.pan_start_y
         if abs(delta_x_fisico) < 5 and abs(delta_y_fisico) < 5: return
-            
         try:
             w = self.lbl_imagen_render.image.width()
             h = self.lbl_imagen_render.image.height()
@@ -438,7 +634,9 @@ class InterfazChromaSys:
             rango_y = 3.0 / self.fractal_zoom
             self.fractal_cx -= (delta_x_fisico / w) * rango_x
             self.fractal_cy -= (delta_y_fisico / h) * rango_y
-            self.ejecutar_img_y_actualizar(lambda: self.procesador_img.generar_fractal(self.fractal_cx, self.fractal_cy, self.fractal_zoom))
+            self.ejecutar_img_y_actualizar(
+                lambda: self.procesador_img.generar_fractal(self.fractal_cx, self.fractal_cy, self.fractal_zoom)
+            )
         except Exception: pass
 
     def cmd_transparencia(self):
@@ -485,10 +683,17 @@ class InterfazChromaSys:
             messagebox.showinfo("ChromaSys", "No hay más acciones para deshacer.")
 
     def actualizar_vista_imagen(self):
+        """
+        Muestra la imagen normal (no fractal) en lbl_imagen_render.
+        Oculta el canvas de Matplotlib del fractal para que no se superponga.
+        """
+        # Cuando se carga una imagen normal, el canvas del fractal se oculta
+        self.canvas_fractal_widget.get_tk_widget().pack_forget()
         img_tk = self.procesador_img.obtener_imagen_tk(max_width=800, max_height=500)
         if img_tk:
             self.lbl_imagen_render.config(image=img_tk)
             self.lbl_imagen_render.image = img_tk
+            self.lbl_imagen_render.pack(expand=True)
 
     # ==================== MENÚ 3: GEOMETRÍA 2D ====================
 
@@ -1083,14 +1288,14 @@ class InterfazChromaSys:
 
     # Construyo el panel para controlar el flujo de tiempo (Reproductor)
     def construir_menu_animacion(self):
-        ttk.Label(self.frame_animacion, text="Motor de Renderizado y Animación (60 FPS)", style="Header.TLabel").pack(pady=10)
+        ttk.Label(self.frame_animacion, text="Motor de Renderizado y Animacion (60 FPS)", style="Header.TLabel").pack(pady=10)
 
         frame_top = ttk.Frame(self.frame_animacion, style="Control.TFrame")
         frame_top.pack(fill='x', padx=20, pady=5)
 
-        ttk.Button(frame_top, text="▶ Iniciar Animación", command=self.iniciar_animacion, style="Gold.TButton").pack(side='left', padx=5)
-        ttk.Button(frame_top, text="⏸ Pausar", command=self.detener_animacion, style="Danger.TButton").pack(side='left', padx=5)
-        ttk.Button(frame_top, text="🔄 Reiniciar Posición", command=self.reiniciar_escena_animacion).pack(side='left', padx=5)
+        ttk.Button(frame_top, text="Iniciar Animacion", command=self.iniciar_animacion, style="Gold.TButton").pack(side='left', padx=5)
+        ttk.Button(frame_top, text="Pausar", command=self.detener_animacion, style="Danger.TButton").pack(side='left', padx=5)
+        ttk.Button(frame_top, text="Reiniciar Posicion", command=self.reiniciar_escena_animacion).pack(side='left', padx=5)
 
         # Preparo un lienzo panorámico exclusivo para ver el movimiento
         frame_lienzo_anim = tk.Frame(self.frame_animacion, bg="#34495E", bd=3, relief="sunken")
@@ -1099,6 +1304,10 @@ class InterfazChromaSys:
         self.canvas_anim = tk.Canvas(frame_lienzo_anim, bg="#FFFFFF", highlightthickness=0)
         self.canvas_anim.pack(expand=True, fill='both')
 
+        # Variable para el offset de la camara de seguimiento
+        self._camara_offset_x = 0.0
+        self._umbral_camara = 0.7  # 70% del ancho de la vista
+
         # Obligo al sistema a actualizar su tamaño antes de dibujar el primer frame estático
         self.root.update_idletasks()
         self.reiniciar_escena_animacion()
@@ -1106,6 +1315,8 @@ class InterfazChromaSys:
     # Restauro el tiempo a cero y pido la matriz base original
     def reiniciar_escena_animacion(self):
         self.detener_animacion()
+        self._suelo_marcas = []   # resetea el fondo scrolling
+        self._camara_offset_x = 0.0  # resetea la camara
         self.motor_animacion.cargar_escena_bicicleta()
         self.dibujar_frame_animacion()
 
@@ -1130,7 +1341,7 @@ class InterfazChromaSys:
                 # 2. Renderizo la nueva matriz resultante en pantalla
                 self.dibujar_frame_animacion()
                 
-                # 3. Uso la recursividad temporal: "Llama a esta misma función dentro de 16 ms" (1000ms / 60fps ≈ 16ms)
+                # 3. Uso la recursividad temporal: "Llama a esta misma función dentro de 16 ms"
                 self.job_animacion = self.root.after(16, self.loop_animacion)
             else:
                 self.detener_animacion()
@@ -1144,29 +1355,764 @@ class InterfazChromaSys:
         if w <= 1: w = 900
         if h <= 1: h = 450
 
-        # Muevo el centroide (0,0) matemático a la parte inferior izquierda para simular una carretera
+        # Origen matemático: esquina inferior izquierda del lienzo
         cx, cy = 100, h - 100
 
-        # Dibujo la línea del suelo
-        self.canvas_anim.create_line(0, cy, w, cy, fill="#BDC3C7", width=3)
+        # ── Obtener datos del motor ──────────────────────────────────────────
+        datos = self.motor_animacion.obtener_datos_frame()
+        if datos is None:
+            return
 
-        coordenadas, aristas, circulos = self.motor_animacion.obtener_datos_frame()
-        if not coordenadas: return
+        color_cielo = datos['color_cielo']
+        posicion_x = datos['posicion_x']
 
-        color_linea = "#2980B9"
+        # ── CAMARA DE SEGUIMIENTO ─────────────────────────────────────────────
+        # Calcular la posicion relativa de la bicicleta en pantalla
+        pos_pantalla = posicion_x - self._camara_offset_x
+        umbral = w * self._umbral_camara
 
-        # Trazo el esqueleto de la figura
+        # Si la bicicleta supera el umbral, mover la camara
+        if pos_pantalla > umbral:
+            delta = pos_pantalla - umbral
+            self._camara_offset_x += delta
+
+        # Ajustar el origen de dibujo con el offset de la camara
+        cx_visual = cx - self._camara_offset_x
+
+        # ── Fondo: cielo dinamico (ciclo dia/noche) ────────────────────────────
+        self.canvas_anim.create_rectangle(0, 0, w, cy, fill=color_cielo, outline="")
+
+        # ── Suelo scrolling (con paralaje relativo a la camara) ────────────────
+        if not self._suelo_marcas:
+            separacion = 60
+            self._suelo_marcas = list(range(0, w + separacion * 2, separacion))
+
+        # Las marcas se mueven con el offset de la camara
+        vel = self.motor_animacion.velocidad_x
+        separacion = 60
+        
+        # Calcular posicion de las marcas relativas a la camara
+        marcas_visuales = []
+        for mx in self._suelo_marcas:
+            mx_visual = mx - (self._camara_offset_x % separacion)
+            # Agregar marcas adicionales para llenar la pantalla
+            marcas_visuales.append(mx_visual)
+            marcas_visuales.append(mx_visual + separacion)
+
+        # Dibuja el asfalto
+        self.canvas_anim.create_rectangle(0, cy, w, h, fill="#2C2C2C", outline="")
+        self.canvas_anim.create_line(0, cy, w, cy, fill="#00AEEF", width=2)
+
+        for mx in marcas_visuales:
+            if 0 <= mx <= w:
+                self.canvas_anim.create_line(
+                    mx, cy + 12, mx + 20, cy + 12,
+                    fill="#4A4A4A", width=2
+                )
+                self.canvas_anim.create_line(
+                    mx + 30, cy + 22, mx + 50, cy + 22,
+                    fill="#3A3A3A", width=1
+                )
+
+        # ── Colores del ciclista ──────────────────────────────────────────────
+        COLOR_CHASIS    = "#00AEEF"
+        COLOR_CUERPO    = "#F0C040"
+        COLOR_CUERPO_OC = "#C8A020"
+        COLOR_RUEDA     = "#F0C040"
+        COLOR_RADIO     = "#C8A020"
+        COLOR_TORSO     = "#00AEEF"
+        COLOR_TORSO_OC  = "#0077A8"
+
+        # ── Extraer datos ─────────────────────────────────────────────────────
+        coords_chasis, aristas = datos['chasis']
+        ruedas = datos['ruedas']
+        cabeza = datos['cabeza']
+        verts_torso = datos['torso']
+        muslo_izq, muslo_der = datos['muslos']
+        pant_izq, pant_der = datos['pantorrillas']
+        brazos = datos['brazos']
+
+        # ── Chasis de la bicicleta ────────────────────────────────────────────
         for i, j in aristas:
-            x1, y1 = coordenadas[i]
-            x2, y2 = coordenadas[j]
-            self.canvas_anim.create_line(cx + x1, cy - y1, cx + x2, cy - y2, fill=color_linea, width=2.5)
+            x1, y1 = coords_chasis[i]
+            x2, y2 = coords_chasis[j]
+            self.canvas_anim.create_line(
+                cx_visual + x1, cy - y1,
+                cx_visual + x2, cy - y2,
+                fill=COLOR_CHASIS, width=3
+            )
 
-        # Dibujo los círculos (Ruedas y cabeza)
-        for idx_centro, radio_escalar in circulos:
-            x, y = coordenadas[idx_centro]
-            rx = radio_escalar * self.motor_animacion.escala
-            self.canvas_anim.create_oval(cx + x - rx, cy - y - rx, cx + x + rx, cy - y + rx, outline=color_linea, width=2.5)
+        # ── Ruedas con circulos concentricos y textura simulada ──────────────
+        for rueda in ruedas:
+            rx_c, ry_c = rueda['centro'][0], rueda['centro'][1]
+            r = rueda['radio']
 
-        # Puntos articulares
-        for x, y in coordenadas:
-            self.canvas_anim.create_oval(cx + x - 4, cy - y - 4, cx + x + 4, cy - y + 4, fill="#154360", outline="")
+            # Neumatico exterior con textura (rayas para simular goma)
+            for i in range(12):
+                ang = rueda['angulo'] + i * math.pi / 6
+                x1_tex = rx_c + r * 0.9 * math.cos(ang)
+                y1_tex = ry_c + r * 0.9 * math.sin(ang)
+                x2_tex = rx_c + r * 1.0 * math.cos(ang)
+                y2_tex = ry_c + r * 1.0 * math.sin(ang)
+                self.canvas_anim.create_line(
+                    cx_visual + x1_tex, cy - y1_tex,
+                    cx_visual + x2_tex, cy - y2_tex,
+                    fill="#8B4513", width=2
+                )
+
+            # Neumatico exterior
+            self.canvas_anim.create_oval(
+                cx_visual + rx_c - r, cy - ry_c - r,
+                cx_visual + rx_c + r, cy - ry_c + r,
+                outline=COLOR_RUEDA, width=4
+            )
+
+            # Aro interior (circulo concentrico)
+            r_aro = r * 0.7
+            self.canvas_anim.create_oval(
+                cx_visual + rx_c - r_aro, cy - ry_c - r_aro,
+                cx_visual + rx_c + r_aro, cy - ry_c + r_aro,
+                outline=COLOR_RADIO, width=2
+            )
+
+            # Circulo interior del rin
+            r_rin = r * 0.4
+            self.canvas_anim.create_oval(
+                cx_visual + rx_c - r_rin, cy - ry_c - r_rin,
+                cx_visual + rx_c + r_rin, cy - ry_c + r_rin,
+                outline=COLOR_RADIO, width=1
+            )
+
+            # Radios (spokes)
+            rv = rueda['radios_v']
+            n_cols = rv.shape[1]
+            for k in range(0, n_cols, 2):
+                ax_ = rx_c + rv[0, k]
+                ay_ = ry_c + rv[1, k]
+                bx_ = rx_c + rv[0, k + 1]
+                by_ = ry_c + rv[1, k + 1]
+                self.canvas_anim.create_line(
+                    cx_visual + ax_, cy - ay_,
+                    cx_visual + bx_, cy - by_,
+                    fill=COLOR_RADIO, width=1.5
+                )
+
+            # Buje central
+            self.canvas_anim.create_oval(
+                cx_visual + rx_c - 5, cy - ry_c - 5,
+                cx_visual + rx_c + 5, cy - ry_c + 5,
+                fill=COLOR_RUEDA, outline=""
+            )
+
+        # ── Torso del ciclista (poligono relleno) ─────────────────────────────
+        torso_puntos = []
+        for i in range(verts_torso.shape[1]):
+            tx = cx_visual + verts_torso[0, i]
+            ty = cy - verts_torso[1, i]
+            torso_puntos.extend([tx, ty])
+
+        self.canvas_anim.create_polygon(
+            torso_puntos,
+            fill=COLOR_TORSO,
+            outline=COLOR_TORSO_OC,
+            width=2
+        )
+
+        # ── Muslos (poligonos rellenos) ───────────────────────────────────────
+        for verts_muslo in [muslo_izq, muslo_der]:
+            muslo_puntos = []
+            for i in range(verts_muslo.shape[1]):
+                mx = cx_visual + verts_muslo[0, i]
+                my = cy - verts_muslo[1, i]
+                muslo_puntos.extend([mx, my])
+
+            self.canvas_anim.create_polygon(
+                muslo_puntos,
+                fill=COLOR_CUERPO,
+                outline=COLOR_CUERPO_OC,
+                width=2
+            )
+
+        # ── Pantorrillas (poligonos rellenos) ─────────────────────────────────
+        for verts_pant in [pant_izq, pant_der]:
+            pant_puntos = []
+            for i in range(verts_pant.shape[1]):
+                px = cx_visual + verts_pant[0, i]
+                py = cy - verts_pant[1, i]
+                pant_puntos.extend([px, py])
+
+            self.canvas_anim.create_polygon(
+                pant_puntos,
+                fill=COLOR_CUERPO,
+                outline=COLOR_CUERPO_OC,
+                width=2
+            )
+
+        # ── Brazos (lineas con grosor) ────────────────────────────────────────
+        for origen, destino, ancho in brazos:
+            ox, oy = origen[0], origen[1]
+            dx, dy = destino[0], destino[1]
+            self.canvas_anim.create_line(
+                cx_visual + ox, cy - oy,
+                cx_visual + dx, cy - dy,
+                fill=COLOR_CUERPO,
+                width=int(ancho * 2)
+            )
+
+        # ── Cabeza del ciclista ───────────────────────────────────────────────
+        if cabeza:
+            hx, hy = cabeza['centro'][0], cabeza['centro'][1]
+            hr = cabeza['radio']
+            # Cabeza rellena
+            self.canvas_anim.create_oval(
+                cx_visual + hx - hr, cy - hy - hr,
+                cx_visual + hx + hr, cy - hy + hr,
+                fill=COLOR_CUERPO,
+                outline=COLOR_CUERPO_OC,
+                width=2
+            )
+            # Casco o detalle
+            hr_casco = hr * 0.6
+            self.canvas_anim.create_arc(
+                cx_visual + hx - hr_casco, cy - hy - hr_casco - hr * 0.3,
+                cx_visual + hx + hr_casco, cy - hy + hr_casco - hr * 0.3,
+                start=0, extent=180,
+                fill=COLOR_TORSO,
+                outline=COLOR_TORSO_OC
+            )
+
+            self.canvas_anim.create_polygon(
+                pant_puntos,
+                fill=COLOR_CUERPO,
+                outline=COLOR_CUERPO_OC,
+                width=2
+            )
+
+        # ── Brazos (lineas con grosor) ────────────────────────────────────────
+        for origen, destino, ancho in brazos:
+            ox, oy = origen[0], origen[1]
+            dx, dy = destino[0], destino[1]
+            self.canvas_anim.create_line(
+                cx + ox, cy - oy,
+                cx + dx, cy - dy,
+                fill=COLOR_CUERPO,
+                width=int(ancho * 2)
+            )
+
+        # ── Cabeza del ciclista ───────────────────────────────────────────────
+        if cabeza:
+            hx, hy = cabeza['centro'][0], cabeza['centro'][1]
+            hr = cabeza['radio']
+            # Cabeza rellena
+            self.canvas_anim.create_oval(
+                cx + hx - hr, cy - hy - hr,
+                cx + hx + hr, cy - hy + hr,
+                fill=COLOR_CUERPO,
+                outline=COLOR_CUERPO_OC,
+                width=2
+            )
+            # Casco o detalle
+            hr_casco = hr * 0.6
+            self.canvas_anim.create_arc(
+                cx + hx - hr_casco, cy - hy - hr_casco - hr * 0.3,
+                cx + hx + hr_casco, cy - hy + hr_casco - hr * 0.3,
+                start=0, extent=180,
+                fill=COLOR_TORSO,
+                outline=COLOR_TORSO_OC
+            )
+
+
+    # ==================== MENÚ 7: MISIÓN ORION 3D ====================
+
+    def construir_menu_orion(self):
+        """Construye la pestaña de la simulación 3D de la Misión Orion."""
+        # ── Encabezado ────────────────────────────────────────────────────────
+        ttk.Label(
+            self.frame_orion,
+            text="Simulacion 3D  -  Mision Orion",
+            style="Header.TLabel"
+        ).pack(pady=(10, 4))
+
+        ttk.Label(
+            self.frame_orion,
+            text="Trayectoria de transferencia Tierra -> Luna y orbita lunar",
+            style="TLabel"
+        ).pack(pady=(0, 6))
+
+        # ── Barra de controles ────────────────────────────────────────────────
+        frame_top = ttk.Frame(self.frame_orion, style="Control.TFrame")
+        frame_top.pack(fill='x', padx=20, pady=4)
+
+        ttk.Button(
+            frame_top, text="Iniciar",
+            command=self.iniciar_orion, style="Gold.TButton"
+        ).pack(side='left', padx=5)
+
+        ttk.Button(
+            frame_top, text="Pausar",
+            command=self.detener_orion, style="Danger.TButton"
+        ).pack(side='left', padx=5)
+
+        ttk.Button(
+            frame_top, text="Reiniciar",
+            command=self.reiniciar_orion
+        ).pack(side='left', padx=5)
+
+        # ── Controles de velocidad ─────────────────────────────────────────────
+        ttk.Label(frame_top, text="|", style="TLabel").pack(side='left', padx=8)
+        ttk.Button(
+            frame_top, text="1x",
+            command=lambda: self._set_velocidad_orion(1.0)
+        ).pack(side='left', padx=2)
+        ttk.Button(
+            frame_top, text="2x",
+            command=lambda: self._set_velocidad_orion(2.0)
+        ).pack(side='left', padx=2)
+        ttk.Button(
+            frame_top, text="4x",
+            command=lambda: self._set_velocidad_orion(4.0)
+        ).pack(side='left', padx=2)
+        self.lbl_velocidad_orion = ttk.Label(frame_top, text="(1x)", style="TLabel")
+        self.lbl_velocidad_orion.pack(side='left', padx=4)
+
+        # Etiqueta de estado (frame actual / total)
+        self.lbl_orion_estado = ttk.Label(
+            frame_top, text="Frame: 0 / 0", style="TLabel"
+        )
+        self.lbl_orion_estado.pack(side='right', padx=10)
+
+        # ── Barra de zoom ─────────────────────────────────────────────────────
+        frame_zoom = ttk.Frame(self.frame_orion, style="Control.TFrame")
+        frame_zoom.pack(fill='x', padx=20, pady=(0, 4))
+
+        ttk.Label(frame_zoom, text="Zoom:", style="TLabel").pack(side='left', padx=(0, 6))
+
+        self.var_zoom_orion = tk.DoubleVar(value=2.5)
+        # from_=0.4 (muy cerca) → to=4.0 (vista completa alejada)
+        self.slider_zoom_orion = ttk.Scale(
+            frame_zoom,
+            from_=0.4, to=4.0,
+            variable=self.var_zoom_orion,
+            orient="horizontal",
+            length=260,
+            command=self._on_zoom_orion
+        )
+        self.slider_zoom_orion.pack(side='left', padx=4)
+
+        self.lbl_zoom_orion = ttk.Label(frame_zoom, text="2.50x", style="TLabel", width=6)
+        self.lbl_zoom_orion.pack(side='left', padx=4)
+
+        ttk.Button(
+            frame_zoom, text="Reset zoom",
+            command=self._reset_zoom_orion
+        ).pack(side='left', padx=8)
+
+        # ── Lienzo Matplotlib 3D ──────────────────────────────────────────────
+        frame_lienzo = tk.Frame(self.frame_orion, bg="#000000", bd=2, relief="flat")
+        frame_lienzo.pack(fill='both', expand=True, padx=20, pady=(4, 12))
+
+        # Figura con fondo negro absoluto — espacio exterior
+        self.fig_orion = Figure(figsize=(8, 5), dpi=100, facecolor="#000000")
+        self.ax_orion  = self.fig_orion.add_subplot(111, projection='3d')
+
+        self.canvas_orion_widget = FigureCanvasTkAgg(self.fig_orion, master=frame_lienzo)
+        self.canvas_orion_widget.get_tk_widget().pack(expand=True, fill='both')
+
+        # Conecta el scroll del raton como segundo canal de zoom
+        self.canvas_orion_widget.mpl_connect(
+            "scroll_event", self._on_scroll_orion
+        )
+
+        # Dibuja el primer frame estático
+        self.reiniciar_orion()
+
+    # ── Zoom interactivo ──────────────────────────────────────────────────────
+
+    def _aplicar_zoom_orion(self, nuevo_rango):
+        """
+        Actualiza self.orion_zoom, sincroniza el slider y la etiqueta.
+        Rango clampado entre 0.4 (muy cerca) y 4.0 (vista completa).
+        Si la animacion esta pausada fuerza un redibujado inmediato.
+        """
+        self.orion_zoom = max(0.4, min(4.0, nuevo_rango))
+        self.var_zoom_orion.set(self.orion_zoom)
+        self.lbl_zoom_orion.config(text=f"{self.orion_zoom:.2f}x")
+        if not self.orion_animando:
+            pos = self.motor_orion.trayectoria[-1] if self.motor_orion.trayectoria \
+                  else self.motor_orion.pos_tierra.copy()
+            datos = self.motor_orion.obtener_datos_escena(pos)
+            self._renderizar_orion(datos)
+
+    def _on_zoom_orion(self, valor_str):
+        """Callback del ttk.Scale — actualiza zoom y refresca los ejes 3D."""
+        self.orion_zoom = max(0.4, min(4.0, float(valor_str)))
+        self.lbl_zoom_orion.config(text=f"{self.orion_zoom:.2f}x")
+        
+        # Recalcula los límites de la caja 3D de forma simétrica
+        RANGO = self.orion_zoom
+        CX = 1.5  # Centro X entre Tierra (0) y Luna (3)
+        
+        ax = self.ax_orion
+        ax.set_xlim([CX - RANGO, CX + RANGO])
+        ax.set_ylim([-RANGO, RANGO])
+        ax.set_zlim([-RANGO, RANGO])
+        ax.set_box_aspect([1, 1, 1])
+        
+        # Fuerza el refresco del canvas
+        self.canvas_orion_widget.draw_idle()
+
+    def _on_scroll_orion(self, event):
+        """
+        Evento scroll_event de Matplotlib.
+        Rueda arriba (step > 0) -> zoom in  (reduce el rango).
+        Rueda abajo  (step < 0) -> zoom out (aumenta el rango).
+        Factor 0.15 por tick: suave pero perceptible.
+        """
+        if event.step > 0:
+            self._aplicar_zoom_orion(self.orion_zoom * 0.85)
+        else:
+            self._aplicar_zoom_orion(self.orion_zoom * 1.15)
+
+    def _reset_zoom_orion(self):
+        """Restaura el zoom al valor inicial (vista completa)."""
+        self._aplicar_zoom_orion(2.5)
+
+    def _set_velocidad_orion(self, factor):
+        """Cambia el factor de velocidad de la simulación Orion."""
+        self.orion_velocidad = factor
+        self.motor_orion.factor_velocidad = factor
+        self.lbl_velocidad_orion.config(text=f"({factor}x)")
+
+    # ── Control del game loop ─────────────────────────────────────────────────
+
+    def iniciar_orion(self):
+        """Arranca el bucle de animacion Orion si no esta corriendo."""
+        if not self.orion_animando:
+            self.orion_animando = True
+            self.loop_orion()
+
+    def detener_orion(self):
+        """Pausa el bucle de animacion Orion."""
+        self.orion_animando = False
+        if self.job_orion is not None:
+            self.root.after_cancel(self.job_orion)
+            self.job_orion = None
+
+    def reiniciar_orion(self):
+        """Detiene, reinicia el motor y dibuja el frame inicial."""
+        self.detener_orion()
+        self.motor_orion.reiniciar()
+        pos_inicial = self.motor_orion.pos_tierra.copy()
+        datos = self.motor_orion.obtener_datos_escena(pos_inicial)
+        self._renderizar_orion(datos)
+
+    def loop_orion(self):
+        """
+        Bucle principal de la animacion Orion.
+        Mismo patron .after(16, loop) que el motor 2D — aprox. 60 FPS.
+        """
+        if self.orion_animando:
+            pos_capsula = self.motor_orion.procesar_siguiente_frame()
+            datos       = self.motor_orion.obtener_datos_escena(pos_capsula)
+            self._renderizar_orion(datos)
+            self.job_orion = self.root.after(16, self.loop_orion)
+
+    # ── Renderizado espacial ──────────────────────────────────────────────────
+
+    def _renderizar_orion(self, datos):
+        """
+        Renderiza un frame de la simulacion Orion con estetica espacial.
+
+        Texture mapping:
+          - Si tierra.jpg / luna.jpg existen en la raiz del proyecto,
+            se envuelven sobre la malla esferica via facecolors.
+          - Si no existen, se usa el fallback de cmap como antes.
+
+        El resto del entorno (fondo negro, estrellas, estela cyan, capsula)
+        permanece intacto.
+        """
+        ax = self.ax_orion
+        ax.clear()
+
+        # ── Fondo espacial negro ──────────────────────────────────────────────
+        ax.set_facecolor("#000000")
+        self.fig_orion.patch.set_facecolor("#000000")
+
+        # ── Limites del espacio de visualizacion — rango simetrico igual en los 3 ejes ──
+        # Rango identico en X/Y/Z es OBLIGATORIO para que set_box_aspect produzca esferas
+        RANGO = 2.5
+        # Centramos la escena en el punto medio entre Tierra (0) y Luna (3)
+        CX = 1.5
+        ax.set_xlim([CX - RANGO, CX + RANGO])
+        ax.set_ylim([     -RANGO,      RANGO])
+        ax.set_zlim([     -RANGO,      RANGO])
+        # Proporcion cubica 1:1:1 — elimina el estiramiento oval
+        ax.set_box_aspect([1, 1, 1])
+
+        # ── Ejes: color gris tenue ────────────────────────────────────────────
+        COLOR_EJE = "#2A2F3B"
+        ax.set_xlabel("X", color=COLOR_EJE, labelpad=4)
+        ax.set_ylabel("Y", color=COLOR_EJE, labelpad=4)
+        ax.set_zlabel("Z", color=COLOR_EJE, labelpad=4)
+        ax.tick_params(colors=COLOR_EJE, labelsize=6)
+
+        for pane in (ax.xaxis.pane, ax.yaxis.pane, ax.zaxis.pane):
+            pane.fill = False
+            pane.set_edgecolor("#111318")
+
+        ax.grid(False)
+
+        # ── Estrellas de fondo (seed fija — no parpadean entre frames) ────────
+        rng = np.random.default_rng(seed=42)
+        sx = rng.uniform(-0.8, 4.0, 120)
+        sy = rng.uniform(-1.2, 1.2, 120)
+        sz = rng.uniform(-1.0, 1.0, 120)
+        ax.scatter(sx, sy, sz, color="white", s=0.4, alpha=0.6, depthshade=False)
+
+        # ── Helper: carga textura y la mapea sobre la malla esferica ──────────
+        def _textura_esfera(ruta_img, X, Y, Z):
+            """
+            Abre ruta_img con PIL, la redimensiona exactamente a (filas, cols)
+            de la malla, convierte a float32 [0,1] y devuelve el array RGBA
+            listo para facecolors.  Devuelve None si el archivo no existe.
+            """
+            import os
+            if not os.path.isfile(ruta_img):
+                return None
+
+            filas, cols = X.shape          # shape de la malla esferica
+            img = Image.open(ruta_img).convert("RGB")
+            # resize espera (ancho, alto) = (cols, filas)
+            img = img.resize((cols, filas), Image.LANCZOS)
+            arr = np.array(img, dtype=np.float32) / 255.0   # shape (filas, cols, 3)
+
+            # plot_surface con facecolors necesita shape (filas, cols, 4) — RGBA
+            rgba = np.ones((filas, cols, 4), dtype=np.float32)
+            rgba[:, :, :3] = arr
+            return rgba
+
+        # ── Tierra ────────────────────────────────────────────────────────────
+        X_t, Y_t, Z_t = datos["tierra"]
+        tex_tierra = _textura_esfera("tierra.jpg", X_t, Y_t, Z_t)
+
+        if tex_tierra is not None:
+            # Texture mapping real: la imagen envuelve la esfera
+            ax.plot_surface(
+                X_t, Y_t, Z_t,
+                facecolors=tex_tierra,
+                rstride=1, cstride=1,
+                linewidth=0, antialiased=False, shade=False
+            )
+        else:
+            # Fallback: gradiente Blues si no hay imagen
+            norm_t = (Z_t - Z_t.min()) / (Z_t.max() - Z_t.min() + 1e-9)
+            ax.plot_surface(
+                X_t, Y_t, Z_t,
+                facecolors=mpl_cm.Blues(norm_t),
+                rstride=1, cstride=1,
+                alpha=0.92, linewidth=0, antialiased=False, shade=True
+            )
+
+        ax.text(0.0, 0.0, 0.58, "Tierra", color="#00AEEF",
+                fontsize=8, ha='center', fontweight='bold')
+
+        # ── Luna ──────────────────────────────────────────────────────────────
+        X_l, Y_l, Z_l = datos["luna"]
+        tex_luna = _textura_esfera("luna.jpg", X_l, Y_l, Z_l)
+
+        if tex_luna is not None:
+            ax.plot_surface(
+                X_l, Y_l, Z_l,
+                facecolors=tex_luna,
+                rstride=1, cstride=1,
+                linewidth=0, antialiased=False, shade=False
+            )
+        else:
+            # Fallback: gradiente gris si no hay imagen
+            norm_l = (Z_l - Z_l.min()) / (Z_l.max() - Z_l.min() + 1e-9)
+            ax.plot_surface(
+                X_l, Y_l, Z_l,
+                facecolors=mpl_cm.gray(0.55 + 0.3 * norm_l),
+                rstride=1, cstride=1,
+                alpha=0.88, linewidth=0, antialiased=False, shade=True
+            )
+
+        ax.text(
+            self.motor_orion.pos_luna[0],
+            self.motor_orion.pos_luna[1],
+            0.30, "Luna", color="#C8C8C8",
+            fontsize=8, ha='center', fontweight='bold'
+        )
+
+        # ── Trayectoria — estela cyan neon con degradado de opacidad ─────────
+        tray = datos["trayectoria"]
+        if len(tray) >= 2:
+            tray_arr = np.array(tray)
+            n = len(tray_arr)
+            for i in range(n - 1):
+                alpha_seg = 0.25 + 0.75 * (i / max(n - 1, 1))
+                ax.plot(
+                    tray_arr[i:i+2, 0],
+                    tray_arr[i:i+2, 1],
+                    tray_arr[i:i+2, 2],
+                    color="#00FFFF", linewidth=1.4,
+                    alpha=alpha_seg
+                )
+
+        # ── Capsula Orion ─────────────────────────────────────────────────────
+        cap = datos["capsula"]
+        if datos["en_orbita"]:
+            color_cap = "#FF6B35"
+            label_cap = "Orion [orbita]"
+        else:
+            color_cap = "#FFD700"
+            label_cap = "Orion"
+
+        ax.scatter([cap[0]], [cap[1]], [cap[2]],
+                   color=color_cap, s=55, zorder=10, depthshade=False)
+        ax.scatter([cap[0]], [cap[1]], [cap[2]],
+                   color=color_cap, s=160, alpha=0.18, zorder=9, depthshade=False)
+        ax.text(cap[0], cap[1], cap[2] + 0.14,
+                label_cap, color=color_cap, fontsize=7,
+                ha='center', fontweight='bold')
+
+        # ── Titulo ────────────────────────────────────────────────────────────
+        fase = "Orbita Lunar" if datos["en_orbita"] else "Transferencia Tierra -> Luna"
+        ax.set_title(
+            f"Mision Orion  |  {fase}",
+            color="#00AEEF", fontsize=10, pad=8, fontweight='bold'
+        )
+
+        # ── Empuja el frame al canvas de Tkinter ──────────────────────────────
+        self.canvas_orion_widget.draw()
+
+        # ── Actualiza la etiqueta de estado ───────────────────────────────────
+        self.lbl_orion_estado.config(
+            text=f"Frame: {datos['frame']} / {datos['total']}"
+        )
+
+
+    # ==================== MENÚ 8: CROKIS INTERACTIVO ====================
+
+    def construir_menu_crokis(self):
+        """Construye la pestaña del mapa interactivo tipo Crokis."""
+        ttk.Label(
+            self.frame_crokis,
+            text="Mapa Interactivo (Crokis)",
+            style="Header.TLabel"
+        ).pack(pady=10)
+
+        ttk.Label(
+            self.frame_crokis,
+            text="Usa las flechas del teclado para mover el avatar sobre el mapa",
+            style="TLabel"
+        ).pack(pady=(0, 10))
+
+        # Frame de controles
+        frame_controles = ttk.Frame(self.frame_crokis, style="Control.TFrame")
+        frame_controles.pack(fill='x', padx=20, pady=5)
+
+        ttk.Button(
+            frame_controles, text="Reiniciar Posicion",
+            command=self.reiniciar_crokis
+        ).pack(side='left', padx=5)
+
+        # Etiqueta de coordenadas
+        self.lbl_coords_crokis = ttk.Label(
+            frame_controles,
+            text="Posicion: (400, 300)",
+            style="TLabel"
+        )
+        self.lbl_coords_crokis.pack(side='right', padx=10)
+
+        # Frame del lienzo del mapa
+        frame_lienzo_crokis = tk.Frame(self.frame_crokis, bg="#34495E", bd=3, relief="sunken")
+        frame_lienzo_crokis.pack(fill='both', expand=True, padx=20, pady=10)
+
+        # Canvas de Matplotlib para el mapa
+        self.fig_crokis = Figure(figsize=(8, 6), dpi=100, facecolor="#1A1D23")
+        self.ax_crokis = self.fig_crokis.add_subplot(111)
+        self.fig_crokis.subplots_adjust(left=0, right=1, top=1, bottom=0)
+
+        self.canvas_crokis_widget = FigureCanvasTkAgg(self.fig_crokis, master=frame_lienzo_crokis)
+        self.canvas_crokis_widget.get_tk_widget().pack(expand=True, fill='both')
+
+        # Vincular eventos del teclado al canvas
+        self.canvas_crokis_widget.mpl_connect("key_press_event", self._on_key_crokis)
+
+        # Hacer que el canvas tenga el foco para capturar teclas
+        self.canvas_crokis_widget.get_tk_widget().focus_set()
+
+        # Cargar el mapa inicial
+        self._cargar_mapa_crokis()
+
+    def _cargar_mapa_crokis(self):
+        """Carga la imagen del mapa como fondo y dibuja el avatar."""
+        import os
+        
+        ax = self.ax_crokis
+        ax.clear()
+        ax.set_facecolor("#1A1D23")
+        self.fig_crokis.patch.set_facecolor("#1A1D23")
+
+        # Intentar cargar la imagen del mapa
+        ruta_mapa = "crokis.png"
+        img_mapa = None
+        
+        if os.path.isfile(ruta_mapa):
+            try:
+                img_mapa = Image.open(ruta_mapa)
+                self.motor_crokis.establecer_limites_mapa(img_mapa.width, img_mapa.height)
+                ax.imshow(img_mapa, extent=[0, img_mapa.width, 0, img_mapa.height])
+            except Exception:
+                pass
+
+        # Si no hay imagen, crear un mapa de fondo vacio con cuadricula
+        if img_mapa is None:
+            self.motor_crokis.establecer_limites_mapa(800, 600)
+            ax.set_xlim(0, 800)
+            ax.set_ylim(0, 600)
+            ax.grid(True, color="#3A3F4C", linewidth=0.5, alpha=0.3)
+
+        # Desactivar ejes
+        ax.set_axis_off()
+
+        # Dibujar el avatar
+        x, y = self.motor_crokis.obtener_posicion_avatar()
+        
+        # Avatar: triangulo que indica direccion (rojo brillante)
+        triangulo = [[x, y + 15], [x - 10, y - 10], [x + 10, y - 10]]
+        triangulo_x = [p[0] for p in triangulo] + [triangulo[0][0]]
+        triangulo_y = [p[1] for p in triangulo] + [triangulo[0][1]]
+        
+        ax.fill(triangulo_x, triangulo_y, color="#FF3333", edgecolor="#FF0000", linewidth=2)
+        
+        # Aura brillante alrededor del avatar
+        ax.scatter([x], [y], s=400, color="#FF3333", alpha=0.2, zorder=1)
+
+        # Actualizar etiqueta de coordenadas
+        self.lbl_coords_crokis.config(text=f"Posicion: ({int(x)}, {int(y)})")
+
+        # Refrescar el canvas
+        self.canvas_crokis_widget.draw()
+
+    def _on_key_crokis(self, event):
+        """Manejador de eventos de teclado para mover el avatar."""
+        if event.key == 'up':
+            self.motor_crokis.mover_arriba()
+        elif event.key == 'down':
+            self.motor_crokis.mover_abajo()
+        elif event.key == 'right':
+            self.motor_crokis.mover_derecha()
+        elif event.key == 'left':
+            self.motor_crokis.mover_izquierda()
+        else:
+            return  # Tecla no reconocida
+
+        # Redibujar el mapa con la nueva posicion
+        self._cargar_mapa_crokis()
+
+    def reiniciar_crokis(self):
+        """Reinicia la posicion del avatar al centro del mapa."""
+        self.motor_crokis.reiniciar_posicion()
+        self._cargar_mapa_crokis()
