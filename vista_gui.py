@@ -52,8 +52,16 @@ class InterfazChromaSys:
         # Estado de la animación Orion 3D
         self.orion_animando   = False
         self.job_orion        = None
-        self.orion_zoom       = 2.5   # rango inicial de la caja espacial (2.5 = vista completa)
-        self.orion_velocidad  = 1.0   # factor de velocidad: 1x = normal, 2x = rápido
+        self.orion_zoom       = 2.5   # rango inicial de la caja espacial
+        self.orion_velocidad  = 1.0   # factor de velocidad
+
+        # ── Estado de la cámara Orion (asíncrono respecto al loop) ────────────
+        # El slider escribe aquí; el loop solo lee — nunca hay conflicto.
+        # Zoom inicial para ver F1 (LEO) + F2 (TLI) juntas.
+        self.limites_camara_orion = {
+            'rango': 2.5,
+            'cx':    0.0,   # centrado en la Tierra
+        }
         
         # Instancio mis clases lógicas (los cerebros matemáticos)
         self.motor_color = MotorColor()
@@ -1581,418 +1589,355 @@ class InterfazChromaSys:
                 outline=COLOR_TORSO_OC
             )
 
-            self.canvas_anim.create_polygon(
-                pant_puntos,
-                fill=COLOR_CUERPO,
-                outline=COLOR_CUERPO_OC,
-                width=2
-            )
-
-        # ── Brazos (lineas con grosor) ────────────────────────────────────────
-        for origen, destino, ancho in brazos:
-            ox, oy = origen[0], origen[1]
-            dx, dy = destino[0], destino[1]
-            self.canvas_anim.create_line(
-                cx + ox, cy - oy,
-                cx + dx, cy - dy,
-                fill=COLOR_CUERPO,
-                width=int(ancho * 2)
-            )
-
-        # ── Cabeza del ciclista ───────────────────────────────────────────────
-        if cabeza:
-            hx, hy = cabeza['centro'][0], cabeza['centro'][1]
-            hr = cabeza['radio']
-            # Cabeza rellena
-            self.canvas_anim.create_oval(
-                cx + hx - hr, cy - hy - hr,
-                cx + hx + hr, cy - hy + hr,
-                fill=COLOR_CUERPO,
-                outline=COLOR_CUERPO_OC,
-                width=2
-            )
-            # Casco o detalle
-            hr_casco = hr * 0.6
-            self.canvas_anim.create_arc(
-                cx + hx - hr_casco, cy - hy - hr_casco - hr * 0.3,
-                cx + hx + hr_casco, cy - hy + hr_casco - hr * 0.3,
-                start=0, extent=180,
-                fill=COLOR_TORSO,
-                outline=COLOR_TORSO_OC
-            )
 
 
     # ==================== MENÚ 7: MISIÓN ORION 3D ====================
 
     def construir_menu_orion(self):
-        """Construye la pestaña de la simulación 3D de la Misión Orion."""
-        # ── Encabezado ────────────────────────────────────────────────────────
-        ttk.Label(
-            self.frame_orion,
-            text="Simulacion 3D  -  Mision Orion",
-            style="Header.TLabel"
-        ).pack(pady=(10, 4))
+        """Pestaña Misión Orion — panel lateral + lienzo 3D en blanco."""
 
-        ttk.Label(
-            self.frame_orion,
-            text="Trayectoria de transferencia Tierra -> Luna y orbita lunar",
-            style="TLabel"
-        ).pack(pady=(0, 6))
+        # ── PANEL LATERAL DE CONTROLES (izquierda) ────────────────────────────
+        frame_ctrl = ttk.Frame(self.frame_orion, style="Control.TFrame")
+        frame_ctrl.pack(side=tk.LEFT, fill=tk.Y, padx=10, pady=10)
 
-        # ── Barra de controles ────────────────────────────────────────────────
-        frame_top = ttk.Frame(self.frame_orion, style="Control.TFrame")
-        frame_top.pack(fill='x', padx=20, pady=4)
+        ttk.Label(frame_ctrl, text="Mision Orion",
+                  style="Header.TLabel").pack(pady=(0, 12))
 
-        ttk.Button(
-            frame_top, text="Iniciar",
-            command=self.iniciar_orion, style="Gold.TButton"
-        ).pack(side='left', padx=5)
+        ttk.Button(frame_ctrl, text="Iniciar",
+                   command=self.iniciar_orion,
+                   style="Gold.TButton").pack(fill='x', pady=3)
+        ttk.Button(frame_ctrl, text="Pausar",
+                   command=self.detener_orion,
+                   style="Danger.TButton").pack(fill='x', pady=3)
+        ttk.Button(frame_ctrl, text="Reiniciar",
+                   command=self.reiniciar_orion).pack(fill='x', pady=3)
 
-        ttk.Button(
-            frame_top, text="Pausar",
-            command=self.detener_orion, style="Danger.TButton"
-        ).pack(side='left', padx=5)
+        ttk.Separator(frame_ctrl, orient='horizontal').pack(fill='x', pady=10)
 
-        ttk.Button(
-            frame_top, text="Reiniciar",
-            command=self.reiniciar_orion
-        ).pack(side='left', padx=5)
+        # Velocidad
+        ttk.Label(frame_ctrl, text="Velocidad",
+                  style="SubHeader.TLabel").pack()
+        frame_vel = ttk.Frame(frame_ctrl, style="Control.TFrame")
+        frame_vel.pack(pady=4)
+        for etq, fac in [("1x", 2.0), ("2x", 4.0), ("4x", 8.0), ("8x", 16.0)]:
+            ttk.Button(frame_vel, text=etq,
+                       command=lambda f=fac: self._set_velocidad_orion(f)
+                       ).pack(side='left', padx=2)
+        self.lbl_velocidad_orion = ttk.Label(
+            frame_ctrl, text="(Actual: x1.0)", style="TLabel")
+        self.lbl_velocidad_orion.pack(pady=(0, 6))
 
-        # ── Controles de velocidad ─────────────────────────────────────────────
-        ttk.Label(frame_top, text="|", style="TLabel").pack(side='left', padx=8)
-        ttk.Button(
-            frame_top, text="1x",
-            command=lambda: self._set_velocidad_orion(1.0)
-        ).pack(side='left', padx=2)
-        ttk.Button(
-            frame_top, text="2x",
-            command=lambda: self._set_velocidad_orion(2.0)
-        ).pack(side='left', padx=2)
-        ttk.Button(
-            frame_top, text="4x",
-            command=lambda: self._set_velocidad_orion(4.0)
-        ).pack(side='left', padx=2)
-        self.lbl_velocidad_orion = ttk.Label(frame_top, text="(1x)", style="TLabel")
-        self.lbl_velocidad_orion.pack(side='left', padx=4)
+        ttk.Separator(frame_ctrl, orient='horizontal').pack(fill='x', pady=10)
 
-        # Etiqueta de estado (frame actual / total)
-        self.lbl_orion_estado = ttk.Label(
-            frame_top, text="Frame: 0 / 0", style="TLabel"
-        )
-        self.lbl_orion_estado.pack(side='right', padx=10)
-
-        # ── Barra de zoom ─────────────────────────────────────────────────────
-        frame_zoom = ttk.Frame(self.frame_orion, style="Control.TFrame")
-        frame_zoom.pack(fill='x', padx=20, pady=(0, 4))
-
-        ttk.Label(frame_zoom, text="Zoom:", style="TLabel").pack(side='left', padx=(0, 6))
-
-        self.var_zoom_orion = tk.DoubleVar(value=2.5)
-        # from_=0.4 (muy cerca) → to=4.0 (vista completa alejada)
+        # Zoom
+        ttk.Label(frame_ctrl, text="Zoom",
+                  style="SubHeader.TLabel").pack()
+        self.var_zoom_orion = tk.DoubleVar(value=1.0)
         self.slider_zoom_orion = ttk.Scale(
-            frame_zoom,
-            from_=0.4, to=4.0,
+            frame_ctrl, from_=0.2, to=3.0,
             variable=self.var_zoom_orion,
-            orient="horizontal",
-            length=260,
-            command=self._on_zoom_orion
-        )
-        self.slider_zoom_orion.pack(side='left', padx=4)
+            orient="vertical", length=160,
+            command=self._on_zoom_orion)
+        self.slider_zoom_orion.pack(pady=4)
+        self.lbl_zoom_orion = ttk.Label(
+            frame_ctrl, text="1.00x", style="TLabel", width=6)
+        self.lbl_zoom_orion.pack()
+        ttk.Button(frame_ctrl, text="Reset zoom",
+                   command=self._reset_zoom_orion).pack(fill='x', pady=6)
 
-        self.lbl_zoom_orion = ttk.Label(frame_zoom, text="2.50x", style="TLabel", width=6)
-        self.lbl_zoom_orion.pack(side='left', padx=4)
+        ttk.Separator(frame_ctrl, orient='horizontal').pack(fill='x', pady=10)
 
-        ttk.Button(
-            frame_zoom, text="Reset zoom",
-            command=self._reset_zoom_orion
-        ).pack(side='left', padx=8)
+        self.lbl_orion_estado = ttk.Label(
+            frame_ctrl, text="Frame: 0 / 0",
+            style="TLabel", wraplength=120, justify='center')
+        self.lbl_orion_estado.pack(pady=4)
 
-        # ── Lienzo Matplotlib 3D ──────────────────────────────────────────────
-        frame_lienzo = tk.Frame(self.frame_orion, bg="#000000", bd=2, relief="flat")
-        frame_lienzo.pack(fill='both', expand=True, padx=20, pady=(4, 12))
+        # ── LIENZO 3D EN BLANCO (derecha) ─────────────────────────────────────
+        frame_grafica = tk.Frame(self.frame_orion, bg="#000000")
+        frame_grafica.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
 
-        # Figura con fondo negro absoluto — espacio exterior
-        self.fig_orion = Figure(figsize=(8, 5), dpi=100, facecolor="#000000")
+        self.fig_orion = Figure(facecolor="#000000")
         self.ax_orion  = self.fig_orion.add_subplot(111, projection='3d')
+        self.fig_orion.subplots_adjust(left=0, right=1, bottom=0, top=1,
+                                       wspace=0, hspace=0)
+        self.ax_orion.dist = 7
 
-        self.canvas_orion_widget = FigureCanvasTkAgg(self.fig_orion, master=frame_lienzo)
-        self.canvas_orion_widget.get_tk_widget().pack(expand=True, fill='both')
+        # Fondo negro y ejes ocultos — lienzo listo para recibir datos
+        self.ax_orion.set_facecolor("#000000")
+        self.ax_orion.set_axis_off()
+        for pane in (self.ax_orion.xaxis.pane,
+                     self.ax_orion.yaxis.pane,
+                     self.ax_orion.zaxis.pane):
+            pane.fill = False
+            pane.set_edgecolor("#000000")
+        self.ax_orion.grid(False)
 
-        # Conecta el scroll del raton como segundo canal de zoom
+        self.canvas_orion_widget = FigureCanvasTkAgg(
+            self.fig_orion, master=frame_grafica)
+        self.canvas_orion_widget.get_tk_widget().pack(
+            fill=tk.BOTH, expand=True)
         self.canvas_orion_widget.mpl_connect(
-            "scroll_event", self._on_scroll_orion
-        )
-
-        # Dibuja el primer frame estático
-        self.reiniciar_orion()
+            "scroll_event", self._on_scroll_orion)
+        self.canvas_orion_widget.draw()
 
     # ── Zoom interactivo ──────────────────────────────────────────────────────
 
-    def _aplicar_zoom_orion(self, nuevo_rango):
-        """
-        Actualiza self.orion_zoom, sincroniza el slider y la etiqueta.
-        Rango clampado entre 0.4 (muy cerca) y 4.0 (vista completa).
-        Si la animacion esta pausada fuerza un redibujado inmediato.
-        """
-        self.orion_zoom = max(0.4, min(4.0, nuevo_rango))
-        self.var_zoom_orion.set(self.orion_zoom)
-        self.lbl_zoom_orion.config(text=f"{self.orion_zoom:.2f}x")
-        if not self.orion_animando:
-            pos = self.motor_orion.trayectoria[-1] if self.motor_orion.trayectoria \
-                  else self.motor_orion.pos_tierra.copy()
-            datos = self.motor_orion.obtener_datos_escena(pos)
-            self._renderizar_orion(datos)
-
     def _on_zoom_orion(self, valor_str):
-        """Callback del ttk.Scale — actualiza zoom y refresca los ejes 3D."""
-        self.orion_zoom = max(0.4, min(4.0, float(valor_str)))
-        self.lbl_zoom_orion.config(text=f"{self.orion_zoom:.2f}x")
-        
-        # Recalcula los límites de la caja 3D de forma simétrica
-        RANGO = self.orion_zoom
-        CX = 1.5  # Centro X entre Tierra (0) y Luna (3)
-        
+        """Callback del slider — zoom dinamico operativo en pausa y reproduccion."""
+        factor = max(0.2, min(3.0, float(valor_str)))
+        self.orion_zoom = factor
+        self.lbl_zoom_orion.config(text=f"{factor:.2f}x")
+        self._callback_zoom(factor)
+
+    def _callback_zoom(self, factor):
+        """
+        Aplica zoom dinamico multiplicando los limites base por 1/factor.
+        factor > 1 = zoom in (limites mas chicos).
+        factor < 1 = zoom out (limites mas grandes).
+        Funciona tanto en pausa como en reproduccion.
+        """
+        if not hasattr(self, 'limite_x_base'):
+            return   # limites base aun no calculados
         ax = self.ax_orion
-        ax.set_xlim([CX - RANGO, CX + RANGO])
-        ax.set_ylim([-RANGO, RANGO])
-        ax.set_zlim([-RANGO, RANGO])
+        inv = 1.0 / factor
+        ax.set_xlim([self.limite_x_base[0] * inv, self.limite_x_base[1] * inv])
+        ax.set_ylim([self.limite_y_base[0] * inv, self.limite_y_base[1] * inv])
+        ax.set_zlim([self.limite_z_base[0] * inv, self.limite_z_base[1] * inv])
         ax.set_box_aspect([1, 1, 1])
-        
-        # Fuerza el refresco del canvas
+        ax.autoscale(enable=False, axis='both')
+        # Refresca inmediatamente, incluso si la animacion esta en pausa
         self.canvas_orion_widget.draw_idle()
+        self.fig_orion.canvas.flush_events()
+
+    def _aplicar_limites_camara(self):
+        """Delega al callback de zoom con el factor actual."""
+        self._callback_zoom(self.orion_zoom)
 
     def _on_scroll_orion(self, event):
-        """
-        Evento scroll_event de Matplotlib.
-        Rueda arriba (step > 0) -> zoom in  (reduce el rango).
-        Rueda abajo  (step < 0) -> zoom out (aumenta el rango).
-        Factor 0.15 por tick: suave pero perceptible.
-        """
-        if event.step > 0:
-            self._aplicar_zoom_orion(self.orion_zoom * 0.85)
-        else:
-            self._aplicar_zoom_orion(self.orion_zoom * 1.15)
+        """Rueda del raton: zoom suave."""
+        nuevo = self.orion_zoom * (0.85 if event.step > 0 else 1.15)
+        nuevo = max(0.2, min(3.0, nuevo))
+        self.var_zoom_orion.set(nuevo)
+        self._on_zoom_orion(str(nuevo))
 
     def _reset_zoom_orion(self):
-        """Restaura el zoom al valor inicial (vista completa)."""
-        self._aplicar_zoom_orion(2.5)
+        self.var_zoom_orion.set(1.0)
+        self._on_zoom_orion("1.0")
 
     def _set_velocidad_orion(self, factor):
-        """Cambia el factor de velocidad de la simulación Orion."""
         self.orion_velocidad = factor
         self.motor_orion.factor_velocidad = factor
-        self.lbl_velocidad_orion.config(text=f"({factor}x)")
+        etq = {2.0: "x1.0", 4.0: "x2.0", 8.0: "x4.0", 16.0: "x8.0"}.get(
+            factor, f"x{factor}")
+        self.lbl_velocidad_orion.config(text=f"(Actual: {etq})")
 
-    # ── Control del game loop ─────────────────────────────────────────────────
+    # Control del game loop
 
     def iniciar_orion(self):
-        """Arranca el bucle de animacion Orion si no esta corriendo."""
         if not self.orion_animando:
             self.orion_animando = True
             self.loop_orion()
 
     def detener_orion(self):
-        """Pausa el bucle de animacion Orion."""
         self.orion_animando = False
         if self.job_orion is not None:
             self.root.after_cancel(self.job_orion)
             self.job_orion = None
 
     def reiniciar_orion(self):
-        """Detiene, reinicia el motor y dibuja el frame inicial."""
         self.detener_orion()
         self.motor_orion.reiniciar()
-        pos_inicial = self.motor_orion.pos_tierra.copy()
+        if hasattr(self, '_orion_camara_inicializada'):
+            del self._orion_camara_inicializada
+        pos_inicial = np.array([
+            float(self.motor_orion.X_total[0]),
+            float(self.motor_orion.Y_total[0]),
+            float(self.motor_orion.Z_total[0]),
+        ])
         datos = self.motor_orion.obtener_datos_escena(pos_inicial)
         self._renderizar_orion(datos)
 
     def loop_orion(self):
-        """
-        Bucle principal de la animacion Orion.
-        Mismo patron .after(16, loop) que el motor 2D — aprox. 60 FPS.
-        """
         if self.orion_animando:
             pos_capsula = self.motor_orion.procesar_siguiente_frame()
             datos       = self.motor_orion.obtener_datos_escena(pos_capsula)
             self._renderizar_orion(datos)
             self.job_orion = self.root.after(16, self.loop_orion)
 
-    # ── Renderizado espacial ──────────────────────────────────────────────────
+    # Renderizado espacial
 
     def _renderizar_orion(self, datos):
         """
-        Renderiza un frame de la simulacion Orion con estetica espacial.
-
-        Texture mapping:
-          - Si tierra.jpg / luna.jpg existen en la raiz del proyecto,
-            se envuelven sobre la malla esferica via facecolors.
-          - Si no existen, se usa el fallback de cmap como antes.
-
-        El resto del entorno (fondo negro, estrellas, estela cyan, capsula)
-        permanece intacto.
+        Escalado visual agresivo: R_tierra=16%, R_luna=6% de dist_base.
+        Limites base guardados en self.limite_*_base para zoom dinamico.
+        Margenes cero, autoscaling bloqueado.
+        logica_orion.py no fue tocado.
         """
         ax = self.ax_orion
         ax.clear()
 
-        # ── Fondo espacial negro ──────────────────────────────────────────────
-        ax.set_facecolor("#000000")
         self.fig_orion.patch.set_facecolor("#000000")
+        ax.set_facecolor("#000000")
 
-        # ── Limites del espacio de visualizacion — rango simetrico igual en los 3 ejes ──
-        # Rango identico en X/Y/Z es OBLIGATORIO para que set_box_aspect produzca esferas
-        RANGO = 2.5
-        # Centramos la escena en el punto medio entre Tierra (0) y Luna (3)
-        CX = 1.5
-        ax.set_xlim([CX - RANGO, CX + RANGO])
-        ax.set_ylim([     -RANGO,      RANGO])
-        ax.set_zlim([     -RANGO,      RANGO])
-        # Proporcion cubica 1:1:1 — elimina el estiramiento oval
+        if not hasattr(self, '_orion_camara_inicializada'):
+            ax.view_init(elev=90, azim=-90)
+            self._orion_camara_inicializada = True
+
+        # Arreglos de la trayectoria
+        X_total = self.motor_orion.X_total
+        Y_total = self.motor_orion.Y_total
+        Z_total = self.motor_orion.Z_total
+
+        # Proporcion dinamica
+        distancia_viaje = float(np.sqrt(
+            float(X_total[-1])**2 +
+            float(Y_total[-1])**2 +
+            float(Z_total[-1])**2
+        ))
+        dist_base = max(distancia_viaje, 50000)
+
+        # 1. ESCALADO VISUAL AGRESIVO
+        R_tierra = dist_base * 0.05   # 5% — destaca sin estorbar
+        R_luna   = dist_base * 0.015  # 1.5%
+
+        # Auto-encuadre máximo: usa los valores reales del arreglo + 5%
+        lim_x = float(np.max(np.abs(X_total))) * 1.05
+        lim_y = float(np.max(np.abs(Y_total))) * 1.05
+        max_lim = max(lim_x, lim_y)
+
+        # Registro de limites base para zoom dinamico
+        self.limite_x_base = (-max_lim, max_lim)
+        self.limite_y_base = (-max_lim, max_lim)
+        self.limite_z_base = (-max_lim, max_lim)   # mismo rango → cubo perfecto
+
+        # Aplicar limites escalados por el zoom actual
+        inv = 1.0 / self.orion_zoom
+        ax.set_xlim([self.limite_x_base[0] * inv, self.limite_x_base[1] * inv])
+        ax.set_ylim([self.limite_y_base[0] * inv, self.limite_y_base[1] * inv])
+        ax.set_zlim([self.limite_z_base[0] * inv, self.limite_z_base[1] * inv])
+
+        # Proporcion inquebrantable y bloqueo
         ax.set_box_aspect([1, 1, 1])
+        ax.autoscale(enable=False, axis='both')
 
-        # ── Ejes: color gris tenue ────────────────────────────────────────────
-        COLOR_EJE = "#2A2F3B"
-        ax.set_xlabel("X", color=COLOR_EJE, labelpad=4)
-        ax.set_ylabel("Y", color=COLOR_EJE, labelpad=4)
-        ax.set_zlabel("Z", color=COLOR_EJE, labelpad=4)
-        ax.tick_params(colors=COLOR_EJE, labelsize=6)
-
+        # 3. MARGENES CERO
+        self.fig_orion.subplots_adjust(left=0, right=1, bottom=0, top=1)
+        ax.set_axis_off()
         for pane in (ax.xaxis.pane, ax.yaxis.pane, ax.zaxis.pane):
             pane.fill = False
-            pane.set_edgecolor("#111318")
-
+            pane.set_edgecolor("#000000")
         ax.grid(False)
 
-        # ── Estrellas de fondo (seed fija — no parpadean entre frames) ────────
+        # Estrellas de fondo (semilla fija)
         rng = np.random.default_rng(seed=42)
-        sx = rng.uniform(-0.8, 4.0, 120)
-        sy = rng.uniform(-1.2, 1.2, 120)
-        sz = rng.uniform(-1.0, 1.0, 120)
-        ax.scatter(sx, sy, sz, color="white", s=0.4, alpha=0.6, depthshade=False)
+        x0, x1 = self.limite_x_base
+        y0, y1 = self.limite_y_base
+        sx = rng.uniform(x0, x1, 300)
+        sy = rng.uniform(y0, y1, 300)
+        sz = rng.uniform(y0 * 0.1, y1 * 0.1, 300)
+        ax.scatter(sx, sy, sz, color="white", s=0.8, alpha=0.6,
+                   depthshade=False)
 
-        # ── Helper: carga textura y la mapea sobre la malla esferica ──────────
-        def _textura_esfera(ruta_img, X, Y, Z):
-            """
-            Abre ruta_img con PIL, la redimensiona exactamente a (filas, cols)
-            de la malla, convierte a float32 [0,1] y devuelve el array RGBA
-            listo para facecolors.  Devuelve None si el archivo no existe.
-            """
-            import os
-            if not os.path.isfile(ruta_img):
-                return None
+        # Malla base para esferas (50x50)
+        u = np.linspace(0, 2 * np.pi, 50)
+        v = np.linspace(0, np.pi, 50)
 
-            filas, cols = X.shape          # shape de la malla esferica
-            img = Image.open(ruta_img).convert("RGB")
-            # resize espera (ancho, alto) = (cols, filas)
-            img = img.resize((cols, filas), Image.LANCZOS)
-            arr = np.array(img, dtype=np.float32) / 255.0   # shape (filas, cols, 3)
+        # Tierra — centro (0,0,0), radio R_tierra
+        x_t = R_tierra * np.outer(np.cos(u), np.sin(v))
+        y_t = R_tierra * np.outer(np.sin(u), np.sin(v))
+        z_t = R_tierra * np.outer(np.ones(np.size(u)), np.cos(v))
 
-            # plot_surface con facecolors necesita shape (filas, cols, 4) — RGBA
-            rgba = np.ones((filas, cols, 4), dtype=np.float32)
+        import os
+        from PIL import Image as _PIL
+        if os.path.isfile("tierra.jpg"):
+            img = _PIL.open("tierra.jpg").convert("RGB").resize((50, 50), _PIL.LANCZOS)
+            arr = np.array(img, dtype=np.float32) / 255.0
+            rgba = np.ones((50, 50, 4), dtype=np.float32)
             rgba[:, :, :3] = arr
-            return rgba
-
-        # ── Tierra ────────────────────────────────────────────────────────────
-        X_t, Y_t, Z_t = datos["tierra"]
-        tex_tierra = _textura_esfera("tierra.jpg", X_t, Y_t, Z_t)
-
-        if tex_tierra is not None:
-            # Texture mapping real: la imagen envuelve la esfera
-            ax.plot_surface(
-                X_t, Y_t, Z_t,
-                facecolors=tex_tierra,
-                rstride=1, cstride=1,
-                linewidth=0, antialiased=False, shade=False
-            )
+            ax.plot_surface(x_t, y_t, z_t, facecolors=rgba,
+                            rstride=1, cstride=1, linewidth=0,
+                            antialiased=False, shade=False)
         else:
-            # Fallback: gradiente Blues si no hay imagen
-            norm_t = (Z_t - Z_t.min()) / (Z_t.max() - Z_t.min() + 1e-9)
-            ax.plot_surface(
-                X_t, Y_t, Z_t,
-                facecolors=mpl_cm.Blues(norm_t),
-                rstride=1, cstride=1,
-                alpha=0.92, linewidth=0, antialiased=False, shade=True
-            )
+            ax.plot_surface(x_t, y_t, z_t, color='royalblue', alpha=0.9,
+                            linewidth=0, antialiased=False)
+        ax.text(0, 0, R_tierra * 1.2, "Tierra",
+                color="#00AEEF", fontsize=8, ha='center', fontweight='bold')
 
-        ax.text(0.0, 0.0, 0.58, "Tierra", color="#00AEEF",
-                fontsize=8, ha='center', fontweight='bold')
+        # Luna — centro en pos_x_luna/pos_y_luna (NO el último punto de X_total)
+        lx = self.motor_orion.pos_x_luna
+        ly = self.motor_orion.pos_y_luna
+        lz = self.motor_orion.pos_z_luna
+        x_l = lx + R_luna * np.outer(np.cos(u), np.sin(v))
+        y_l = ly + R_luna * np.outer(np.sin(u), np.sin(v))
+        z_l = lz + R_luna * np.outer(np.ones(np.size(u)), np.cos(v))
 
-        # ── Luna ──────────────────────────────────────────────────────────────
-        X_l, Y_l, Z_l = datos["luna"]
-        tex_luna = _textura_esfera("luna.jpg", X_l, Y_l, Z_l)
-
-        if tex_luna is not None:
-            ax.plot_surface(
-                X_l, Y_l, Z_l,
-                facecolors=tex_luna,
-                rstride=1, cstride=1,
-                linewidth=0, antialiased=False, shade=False
-            )
+        if os.path.isfile("luna.jpg"):
+            img_l = _PIL.open("luna.jpg").convert("RGB").resize((50, 50), _PIL.LANCZOS)
+            arr_l = np.array(img_l, dtype=np.float32) / 255.0
+            rgba_l = np.ones((50, 50, 4), dtype=np.float32)
+            rgba_l[:, :, :3] = arr_l
+            ax.plot_surface(x_l, y_l, z_l, facecolors=rgba_l,
+                            rstride=1, cstride=1, linewidth=0,
+                            antialiased=False, shade=False)
         else:
-            # Fallback: gradiente gris si no hay imagen
-            norm_l = (Z_l - Z_l.min()) / (Z_l.max() - Z_l.min() + 1e-9)
-            ax.plot_surface(
-                X_l, Y_l, Z_l,
-                facecolors=mpl_cm.gray(0.55 + 0.3 * norm_l),
-                rstride=1, cstride=1,
-                alpha=0.88, linewidth=0, antialiased=False, shade=True
-            )
+            ax.plot_surface(x_l, y_l, z_l, color='silver', alpha=0.9,
+                            linewidth=0, antialiased=False)
+        ax.text(lx, ly, lz + R_luna * 1.3, "Luna",
+                color="#C8C8C8", fontsize=8, ha='center', fontweight='bold')
 
-        ax.text(
-            self.motor_orion.pos_luna[0],
-            self.motor_orion.pos_luna[1],
-            0.30, "Luna", color="#C8C8C8",
-            fontsize=8, ha='center', fontweight='bold'
-        )
+        # Ruta completa en cyan de alto contraste (F1 + F2 de fondo)
+        ax.plot(X_total, Y_total, Z_total,
+                color='cyan', alpha=0.5, linewidth=2.5)
 
-        # ── Trayectoria — estela cyan neon con degradado de opacidad ─────────
+        # Etiquetas de telemetría — días de la misión
+        motor = self.motor_orion
+        eventos = [
+            (motor.idx_dia0,  "Día 0: Despegue",      "#00FFCC"),
+            (motor.idx_dia1,  "Día 1: TLI",            "#00FFCC"),
+            (motor.idx_dia3,  "Día 3: Órbita Lunar",   "#00FFCC"),
+            (motor.idx_dia6,  "Día 6: Regreso",         "#00FFCC"),
+            (motor.idx_dia9,  "Día 9: Reentrada",       "#FF6B35"),
+            (motor.idx_dia10, "Día 10: Splashdown",     "#FF6B35"),
+        ]
+        offset = max_lim * 0.06
+        for idx, etq, col in eventos:
+            ix = min(int(idx), len(X_total) - 1)
+            ax.scatter([X_total[ix]], [Y_total[ix]], [Z_total[ix]],
+                       color=col, s=18, zorder=7, depthshade=False)
+            ax.text(float(X_total[ix]), float(Y_total[ix]),
+                    float(Z_total[ix]) + offset,
+                    etq, color=col, fontsize=8,
+                    ha='center', va='bottom', fontweight='bold')
+
+        # Estela activa — cyan con degradado
         tray = datos["trayectoria"]
         if len(tray) >= 2:
             tray_arr = np.array(tray)
             n = len(tray_arr)
             for i in range(n - 1):
-                alpha_seg = 0.25 + 0.75 * (i / max(n - 1, 1))
-                ax.plot(
-                    tray_arr[i:i+2, 0],
-                    tray_arr[i:i+2, 1],
-                    tray_arr[i:i+2, 2],
-                    color="#00FFFF", linewidth=1.4,
-                    alpha=alpha_seg
-                )
+                a = 0.20 + 0.80 * (i / max(n - 1, 1))
+                ax.plot(tray_arr[i:i+2, 0],
+                        tray_arr[i:i+2, 1],
+                        tray_arr[i:i+2, 2],
+                        color="#00FFFF", linewidth=2.0, alpha=a)
 
-        # ── Capsula Orion ─────────────────────────────────────────────────────
+        # Marcador de Orion
         cap = datos["capsula"]
-        if datos["en_orbita"]:
-            color_cap = "#FF6B35"
-            label_cap = "Orion [orbita]"
-        else:
-            color_cap = "#FFD700"
-            label_cap = "Orion"
-
         ax.scatter([cap[0]], [cap[1]], [cap[2]],
-                   color=color_cap, s=55, zorder=10, depthshade=False)
+                   color="#FFD700", s=80, zorder=10, depthshade=False)
         ax.scatter([cap[0]], [cap[1]], [cap[2]],
-                   color=color_cap, s=160, alpha=0.18, zorder=9, depthshade=False)
-        ax.text(cap[0], cap[1], cap[2] + 0.14,
-                label_cap, color=color_cap, fontsize=7,
+                   color="#FFD700", s=300, alpha=0.15, zorder=9,
+                   depthshade=False)
+        ax.text(cap[0], cap[1], cap[2] + dist_base * 0.04,
+                "Orion", color="#FFD700", fontsize=8,
                 ha='center', fontweight='bold')
 
-        # ── Titulo ────────────────────────────────────────────────────────────
-        fase = "Orbita Lunar" if datos["en_orbita"] else "Transferencia Tierra -> Luna"
-        ax.set_title(
-            f"Mision Orion  |  {fase}",
-            color="#00AEEF", fontsize=10, pad=8, fontweight='bold'
-        )
+        ax.set_title("Mision Orion  |  F0-F5: Despegue → LEO → TLI → LOR → Regreso → Reentrada",
+                     color="#00AEEF", fontsize=8, pad=2, fontweight='bold')
 
-        # ── Empuja el frame al canvas de Tkinter ──────────────────────────────
         self.canvas_orion_widget.draw()
-
-        # ── Actualiza la etiqueta de estado ───────────────────────────────────
         self.lbl_orion_estado.config(
-            text=f"Frame: {datos['frame']} / {datos['total']}"
-        )
-
-
-    # ==================== MENÚ 8: CROKIS INTERACTIVO ====================
+            text=f"Frame: {datos['frame']} / {datos['total']}")
 
     def construir_menu_crokis(self):
         """Construye la pestaña del mapa interactivo tipo Crokis."""

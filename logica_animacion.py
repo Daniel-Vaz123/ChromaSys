@@ -26,7 +26,7 @@ class MotorAnimacion2D:
 
         # ── Fisica ────────────────────────────────────────────────────────────
         self.escala      = 50.0
-        self.velocidad_x = 4.0
+        self.velocidad_x = 8.0   # OBJETIVO 2: velocidad base = 8 px/frame (antes 4)
         self.vel_angular = 0.0
         self.frame_actual = 0
 
