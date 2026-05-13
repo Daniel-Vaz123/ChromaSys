@@ -21,7 +21,7 @@ from logica_r3 import MotorGeometria3D
 from logica_curvas import MotorCurvas
 from logica_animacion import MotorAnimacion2D
 from logica_orion import MotorOrion
-from logica_crokis import MotorCrokis
+from logica_crokis import MotorCrokis, MAPA, MAPA_IMAGEN, EDIFICIOS, FILAS, COLS, buscar_ruta_astar
 
 # Defino la clase controladora principal de la interfaz gráfica
 class InterfazChromaSys:
@@ -75,7 +75,11 @@ class InterfazChromaSys:
         self.motor_orion = MotorOrion()
         # Instancio el motor del Crokis interactivo
         self.motor_crokis = MotorCrokis()
-        
+
+        # ── IDs de los temporizadores del Crokis ──────────────────────────────
+        self._after_tick_id = None   # ID del after de _tick_juego
+        self._after_ruta_id = None   # ID del after de _paso_ruta_automatica
+
         # Construyo la base de la interfaz y las pestañas
         self.configurar_estilos()
         
@@ -1940,124 +1944,297 @@ class InterfazChromaSys:
             text=f"Frame: {datos['frame']} / {datos['total']}")
 
     def construir_menu_crokis(self):
-        """Construye la pestaña del mapa interactivo tipo Crokis."""
-        ttk.Label(
-            self.frame_crokis,
-            text="Mapa Interactivo (Crokis)",
-            style="Header.TLabel"
-        ).pack(pady=10)
+        """Pestaña PAC-TESE — minijuego de cuadrícula estilo Pac-Man."""
+        # ── Barra superior ────────────────────────────────────────────────────
+        frame_top = ttk.Frame(self.frame_crokis, style="Control.TFrame")
+        frame_top.pack(fill='x', padx=10, pady=6)
 
-        ttk.Label(
-            self.frame_crokis,
-            text="Usa las flechas del teclado para mover el avatar sobre el mapa",
-            style="TLabel"
-        ).pack(pady=(0, 10))
+        ttk.Label(frame_top, text="PAC-TESE",
+                  style="Header.TLabel").pack(side='left', padx=8)
 
-        # Frame de controles
-        frame_controles = ttk.Frame(self.frame_crokis, style="Control.TFrame")
-        frame_controles.pack(fill='x', padx=20, pady=5)
+        self.lbl_puntaje_crokis = ttk.Label(
+            frame_top, text="Puntaje: 0", style="SubHeader.TLabel")
+        self.lbl_puntaje_crokis.pack(side='left', padx=20)
 
-        ttk.Button(
-            frame_controles, text="Reiniciar Posicion",
-            command=self.reiniciar_crokis
-        ).pack(side='left', padx=5)
+        self.lbl_puntos_crokis = ttk.Label(
+            frame_top, text="Puntos: 0", style="TLabel")
+        self.lbl_puntos_crokis.pack(side='left', padx=10)
 
-        # Etiqueta de coordenadas
-        self.lbl_coords_crokis = ttk.Label(
-            frame_controles,
-            text="Posicion: (400, 300)",
-            style="TLabel"
-        )
-        self.lbl_coords_crokis.pack(side='right', padx=10)
+        self.lbl_modo_crokis = ttk.Label(
+            frame_top, text="", style="TLabel")
+        self.lbl_modo_crokis.pack(side='left', padx=10)
 
-        # Frame del lienzo del mapa
-        frame_lienzo_crokis = tk.Frame(self.frame_crokis, bg="#34495E", bd=3, relief="sunken")
-        frame_lienzo_crokis.pack(fill='both', expand=True, padx=20, pady=10)
+        ttk.Button(frame_top, text="Reiniciar",
+                   command=self.reiniciar_crokis,
+                   style="Danger.TButton").pack(side='right', padx=8)
 
-        # Canvas de Matplotlib para el mapa
-        self.fig_crokis = Figure(figsize=(8, 6), dpi=100, facecolor="#1A1D23")
-        self.ax_crokis = self.fig_crokis.add_subplot(111)
+        ttk.Label(frame_top,
+                  text="← ↑ ↓ →  mover  |  Doble clic → navegar automático",
+                  style="TLabel").pack(side='right', padx=10)
+
+        # ── Lienzo del mapa ───────────────────────────────────────────────────
+        frame_lienzo = tk.Frame(self.frame_crokis, bg="#0A0A0A", bd=2,
+                                relief="sunken")
+        frame_lienzo.pack(fill='both', expand=True, padx=10, pady=6)
+
+        self.fig_crokis = Figure(facecolor="#0A0A0A")
+        self.ax_crokis  = self.fig_crokis.add_subplot(111)
         self.fig_crokis.subplots_adjust(left=0, right=1, top=1, bottom=0)
 
-        self.canvas_crokis_widget = FigureCanvasTkAgg(self.fig_crokis, master=frame_lienzo_crokis)
-        self.canvas_crokis_widget.get_tk_widget().pack(expand=True, fill='both')
+        self.canvas_crokis_widget = FigureCanvasTkAgg(
+            self.fig_crokis, master=frame_lienzo)
+        self.canvas_crokis_widget.get_tk_widget().pack(
+            expand=True, fill='both')
 
-        # Vincular eventos del teclado al canvas
-        self.canvas_crokis_widget.mpl_connect("key_press_event", self._on_key_crokis)
-
-        # Hacer que el canvas tenga el foco para capturar teclas
+        # Conectar eventos de teclado y doble clic
+        self.canvas_crokis_widget.mpl_connect(
+            "key_press_event", self._on_key_crokis)
+        self.canvas_crokis_widget.mpl_connect(
+            "button_press_event", self._on_click_crokis)
         self.canvas_crokis_widget.get_tk_widget().focus_set()
 
-        # Cargar el mapa inicial
-        self._cargar_mapa_crokis()
+        self._dibujar_crokis()
 
-    def _cargar_mapa_crokis(self):
-        """Carga la imagen del mapa como fondo y dibuja el avatar."""
-        import os
-        
+        # Iniciar el bucle de juego (fantasmas + fruta)
+        self._after_tick_id = self.root.after(200, self._tick_juego)
+
+    # ── Bucle de juego ────────────────────────────────────────────────────────
+
+    def _tick_juego(self):
+        """Actualiza fantasmas y fruta cada 200 ms. No bloquea la UI."""
+        motor = self.motor_crokis
+        if motor.game_over or motor.juego_terminado():
+            self._dibujar_crokis()
+            return   # detener el bucle
+
+        motor.tick_fantasmas(dt=0.2)
+        self._dibujar_crokis()
+        self._after_tick_id = self.root.after(200, self._tick_juego)
+
+    # ── Navegación automática A* ──────────────────────────────────────────────
+
+    def _on_click_crokis(self, event):
+        """Maneja el doble clic en el canvas para navegación automática A*."""
+        if not event.dblclick:
+            return
+        if event.inaxes != self.ax_crokis:
+            return
+        if event.xdata is None or event.ydata is None:
+            return
+
+        col  = int(round(event.xdata))
+        fila = int(round(event.ydata))
+
+        if not (0 <= fila < FILAS and 0 <= col < COLS):
+            return
+        if MAPA[fila, col] == 1:
+            return   # destino es pared
+
+        motor = self.motor_crokis
+        if motor.game_over:
+            return
+
+        # Cancelar ruta anterior si existe
+        if self._after_ruta_id is not None:
+            self.root.after_cancel(self._after_ruta_id)
+            self._after_ruta_id = None
+
+        inicio  = (motor.py, motor.px)
+        destino = (fila, col)
+        ruta = buscar_ruta_astar(MAPA, inicio, destino)
+
+        if not ruta:
+            return   # sin ruta disponible
+
+        # Excluir la celda actual (ya estamos ahí)
+        motor.ruta_activa = ruta[1:]
+        self._dibujar_crokis()   # mostrar la ruta verde antes de moverse
+        self._after_ruta_id = self.root.after(150, self._paso_ruta_automatica)
+
+    def _paso_ruta_automatica(self):
+        """Avanza un paso en la ruta A* cada 150 ms."""
+        motor = self.motor_crokis
+
+        if motor.game_over or not motor.ruta_activa:
+            motor.ruta_activa = []
+            self._after_ruta_id = None
+            self._dibujar_crokis()
+            return
+
+        fila, col = motor.ruta_activa.pop(0)
+        dx = col  - motor.px
+        dy = fila - motor.py
+
+        if   dx == 1:  motor.mover_derecha()
+        elif dx == -1: motor.mover_izquierda()
+        elif dy == 1:  motor.mover_abajo()
+        elif dy == -1: motor.mover_arriba()
+
+        self._dibujar_crokis()
+
+        if motor.ruta_activa and not motor.game_over:
+            self._after_ruta_id = self.root.after(150, self._paso_ruta_automatica)
+        else:
+            motor.ruta_activa = []
+            self._after_ruta_id = None
+
+    # ── Renderizado ───────────────────────────────────────────────────────────
+
+    def _dibujar_crokis(self):
+        """Renderiza el mapa completo: estructura, puntos, ítems, fantasmas y jugador."""
         ax = self.ax_crokis
         ax.clear()
-        ax.set_facecolor("#1A1D23")
-        self.fig_crokis.patch.set_facecolor("#1A1D23")
+        ax.set_facecolor("#0A0A0A")
+        self.fig_crokis.patch.set_facecolor("#0A0A0A")
 
-        # Intentar cargar la imagen del mapa
-        ruta_mapa = "crokis.png"
-        img_mapa = None
-        
-        if os.path.isfile(ruta_mapa):
-            try:
-                img_mapa = Image.open(ruta_mapa)
-                self.motor_crokis.establecer_limites_mapa(img_mapa.width, img_mapa.height)
-                ax.imshow(img_mapa, extent=[0, img_mapa.width, 0, img_mapa.height])
-            except Exception:
-                pass
+        estado = self.motor_crokis.obtener_estado()
+        puntos = estado["puntos"]
 
-        # Si no hay imagen, crear un mapa de fondo vacio con cuadricula
-        if img_mapa is None:
-            self.motor_crokis.establecer_limites_mapa(800, 600)
-            ax.set_xlim(0, 800)
-            ax.set_ylim(0, 600)
-            ax.grid(True, color="#3A3F4C", linewidth=0.5, alpha=0.3)
-
-        # Desactivar ejes
+        # Límites del eje (Y invertido: fila 0 arriba)
+        ax.set_xlim(-0.5, COLS - 0.5)
+        ax.set_ylim(FILAS - 0.5, -0.5)
+        ax.set_aspect('equal')
         ax.set_axis_off()
 
-        # Dibujar el avatar
-        x, y = self.motor_crokis.obtener_posicion_avatar()
-        
-        # Avatar: triangulo que indica direccion (rojo brillante)
-        triangulo = [[x, y + 15], [x - 10, y - 10], [x + 10, y - 10]]
-        triangulo_x = [p[0] for p in triangulo] + [triangulo[0][0]]
-        triangulo_y = [p[1] for p in triangulo] + [triangulo[0][1]]
-        
-        ax.fill(triangulo_x, triangulo_y, color="#FF3333", edgecolor="#FF0000", linewidth=2)
-        
-        # Aura brillante alrededor del avatar
-        ax.scatter([x], [y], s=400, color="#FF3333", alpha=0.2, zorder=1)
+        # ── 1. Estructura del mapa con imshow (una sola llamada) ──────────────
+        ax.imshow(MAPA_IMAGEN,
+                  extent=[-0.5, COLS - 0.5, FILAS - 0.5, -0.5],
+                  origin='upper',
+                  interpolation='nearest',
+                  zorder=1,
+                  aspect='auto')
 
-        # Actualizar etiqueta de coordenadas
-        self.lbl_coords_crokis.config(text=f"Posicion: ({int(x)}, {int(y)})")
+        # ── 2. Etiquetas de edificios ─────────────────────────────────────────
+        for col_c, fila_c, nombre in EDIFICIOS:
+            ax.text(col_c, fila_c, nombre,
+                    color="#00AEEF", fontsize=5.5,
+                    ha='center', va='center',
+                    fontweight='bold',
+                    multialignment='center',
+                    zorder=2)
 
-        # Refrescar el canvas
-        self.canvas_crokis_widget.draw()
+        # ── 3. Puntos recolectables (amarillos) ───────────────────────────────
+        pts_x = [c for f in range(FILAS) for c in range(COLS)
+                 if puntos[f, c] == 0]
+        pts_y = [f for f in range(FILAS) for c in range(COLS)
+                 if puntos[f, c] == 0]
+        if pts_x:
+            ax.scatter(pts_x, pts_y, s=18, color="#FFD700",
+                       zorder=3, linewidths=0)
+
+        # ── 4. Pastillas de poder (blanco, tamaño grande) ─────────────────────
+        for pc, pf in estado["pastillas_poder"]:
+            ax.scatter([pc], [pf], s=140, color="#FFFFFF",
+                       zorder=4, linewidths=0)
+
+        # ── 5. Fruta TESE (estrella naranja) ──────────────────────────────────
+        if estado["fruta_activa"] is not None:
+            fc, ff = estado["fruta_activa"]
+            ax.scatter([fc], [ff], s=120, color="#FF6600",
+                       marker='*', zorder=4, linewidths=0)
+
+        # ── 6. Ruta A* activa (línea verde neón) ──────────────────────────────
+        ruta = estado["ruta_activa"]
+        if ruta:
+            # Incluir posición actual del jugador como primer punto de la línea
+            rx = [estado["px"]] + [c for (f, c) in ruta]
+            ry = [estado["py"]] + [f for (f, c) in ruta]
+            ax.plot(rx, ry, color="#00FF00", linewidth=1.5,
+                    alpha=0.6, zorder=3)
+
+        # ── 7. Fantasmas ──────────────────────────────────────────────────────
+        for gh in estado["fantasmas"]:
+            color = gh["color"]
+            # Aura del fantasma
+            ax.scatter([gh["fx"]], [gh["fy"]], s=280,
+                       color=color, alpha=0.25, zorder=6, linewidths=0)
+            # Cuerpo del fantasma (marcador cuadrado)
+            ax.scatter([gh["fx"]], [gh["fy"]], s=160,
+                       color=color, marker='s', zorder=7, linewidths=0)
+
+        # ── 8. Jugador (flecha roja) ───────────────────────────────────────────
+        px, py = estado["px"], estado["py"]
+        marcadores = {'right': '>', 'left': '<', 'up': '^', 'down': 'v'}
+        marker = marcadores.get(estado["direccion"], '>')
+        ax.scatter([px], [py], s=320, color="#FF3333",
+                   alpha=0.25, zorder=8, linewidths=0)
+        ax.scatter([px], [py], s=120, color="#FF3333",
+                   marker=marker, zorder=9, linewidths=0)
+
+        # ── 9. Mensajes de estado ─────────────────────────────────────────────
+        if estado["game_over"]:
+            ax.text(COLS / 2, FILAS / 2,
+                    "GAME OVER",
+                    color="#FF0000", fontsize=18, fontweight='bold',
+                    ha='center', va='center', zorder=10,
+                    bbox=dict(boxstyle='round,pad=0.6',
+                              facecolor='#0A0A0A', edgecolor='#FF0000',
+                              linewidth=2))
+
+        elif estado["terminado"]:
+            ax.text(COLS / 2, FILAS / 2,
+                    "¡CAMPUS CONQUISTADO!\n¡Todos los puntos recolectados!",
+                    color="#FFD700", fontsize=14, fontweight='bold',
+                    ha='center', va='center', zorder=10,
+                    bbox=dict(boxstyle='round,pad=0.5',
+                              facecolor='#0A0A0A', edgecolor='#FFD700',
+                              linewidth=2))
+
+        # ── 10. Actualizar etiquetas Tkinter ──────────────────────────────────
+        self.lbl_puntaje_crokis.config(
+            text=f"Puntaje: {estado['puntaje']}")
+        self.lbl_puntos_crokis.config(
+            text=f"Puntos: {self.motor_crokis.puntos_restantes()}")
+
+        # Indicador de modo vulnerable
+        timer = estado.get("modo_vulnerable_timer", 0)
+        if timer > 0:
+            self.lbl_modo_crokis.config(
+                text=f"⚡ PODER {timer:.1f}s", foreground="#0000FF")
+        else:
+            self.lbl_modo_crokis.config(text="", foreground="#E8EAF0")
+
+        self.canvas_crokis_widget.draw_idle()
+
+    # ── Teclado ───────────────────────────────────────────────────────────────
 
     def _on_key_crokis(self, event):
-        """Manejador de eventos de teclado para mover el avatar."""
-        if event.key == 'up':
-            self.motor_crokis.mover_arriba()
-        elif event.key == 'down':
-            self.motor_crokis.mover_abajo()
-        elif event.key == 'right':
-            self.motor_crokis.mover_derecha()
-        elif event.key == 'left':
-            self.motor_crokis.mover_izquierda()
-        else:
-            return  # Tecla no reconocida
+        """Maneja las teclas de dirección. Cancela la ruta automática si estaba activa."""
+        motor = self.motor_crokis
+        if motor.game_over:
+            return
 
-        # Redibujar el mapa con la nueva posicion
-        self._cargar_mapa_crokis()
+        # Cancelar ruta automática al presionar tecla
+        if self._after_ruta_id is not None:
+            self.root.after_cancel(self._after_ruta_id)
+            self._after_ruta_id = None
+            motor.ruta_activa = []
+
+        teclas = {
+            'up':    motor.mover_arriba,
+            'down':  motor.mover_abajo,
+            'right': motor.mover_derecha,
+            'left':  motor.mover_izquierda,
+        }
+        if event.key in teclas:
+            teclas[event.key]()
+            self._dibujar_crokis()
+
+    # ── Reinicio ──────────────────────────────────────────────────────────────
 
     def reiniciar_crokis(self):
-        """Reinicia la posicion del avatar al centro del mapa."""
-        self.motor_crokis.reiniciar_posicion()
-        self._cargar_mapa_crokis()
+        """Reinicia el juego al estado inicial y reactiva el bucle de juego."""
+        # Cancelar temporizadores pendientes
+        if self._after_tick_id is not None:
+            self.root.after_cancel(self._after_tick_id)
+            self._after_tick_id = None
+        if self._after_ruta_id is not None:
+            self.root.after_cancel(self._after_ruta_id)
+            self._after_ruta_id = None
+
+        self.motor_crokis.reiniciar()
+        self._dibujar_crokis()
+
+        # Reiniciar el bucle de juego
+        self._after_tick_id = self.root.after(200, self._tick_juego)
+

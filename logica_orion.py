@@ -126,16 +126,31 @@ class MotorOrion:
         r_tierra     = 6371.0
         theta_puerto = np.pi   # detrás de la Tierra → X=-6371, Y=0
 
-        # F0 — Despegue inclinado: θ de π a π+0.5, r de 6371 a 6700
+        # ── F0 — Despegue inclinado ───────────────────────────────────────────
+        # Ecuación implementada: espiral paramétrica de ascenso
+        #   r(t) = linspace(r_sup, a1)   →  radio crece linealmente
+        #   θ(t) = linspace(π, π+0.5)   →  ángulo avanza 0.5 rad
+        #   X = r·cos(θ),  Y = r·sin(θ)
         th0  = np.linspace(theta_puerto, theta_puerto + 0.5, N0)
         r0   = np.linspace(r_tierra, a1, N0)
         X0   = r0 * np.cos(th0);  Y0 = r0 * np.sin(th0);  Z0 = np.zeros(N0)
 
-        # F1 — LEO: inicia en π+0.5 (conecta con F0) y da una vuelta completa
+        # ── F1 — LEO: órbita circular ─────────────────────────────────────────
+        # Ecuación implementada: órbita circular (e=0)
+        #   r(θ) = a1  (constante, excentricidad = 0)
+        #   X = a1·cos(θ),  Y = a1·sin(θ)
+        #   θ ∈ [π+0.5, π+0.5+2π]  →  una vuelta completa
         th1  = np.linspace(theta_puerto + 0.5, theta_puerto + 0.5 + 2.0 * np.pi, N1)
         X1   = a1 * np.cos(th1);  Y1 = a1 * np.sin(th1);  Z1 = np.zeros(N1)
 
-        # F2 — TLI (INTACTA)
+        # ── F2 — TLI: elipse de transferencia translunar ─────────────────────
+        # Ecuación implementada: órbita kepleriana (Ley de Kepler)
+        #   n = √(μ_T / a³)          →  movimiento medio (rad/s)
+        #   θ(t) = n·t               →  ángulo verdadero aproximado
+        #   r(θ) = a(1-e²) / (1 + e·cos(θ))   →  ecuación de la cónica
+        #   X_base = r·cos(θ),  Y_base = r·sin(θ)
+        #   Rotación de continuidad C0: [X,Y] = R(α)·[X_base,Y_base]
+        #   donde α = arctan2(Y1[-1], X1[-1])  →  ángulo del último punto de F1
         t2   = np.linspace(0.0, 2.0 * 86400.0, N2)
         th2b = n_t * t2
         r2b  = (a_t * (1.0 - e_t**2)) / (1.0 + e_t * np.cos(th2b))
@@ -147,7 +162,16 @@ class MotorOrion:
                max(np.sqrt(float(X2r[0])**2 + float(Y2r[0])**2), 1e-9)
         X2   = X2r * esc;  Y2 = Y2r * esc;  Z2 = np.zeros(N2)
 
-        # F3 — LOR (INTACTA)
+        # ── F3 — LOR: órbita lunar circular (sentido horario) ────────────────
+        # Ecuación implementada: órbita circular alrededor de la Luna
+        #   n_l = √(μ_Luna / a_l³)   →  movimiento medio lunar
+        #   T_l = 2π / n_l           →  período orbital lunar
+        #   Centro lunar: desplazado 90° a la derecha del vector de llegada de F2
+        #     X_luna = X2[-1] + a_l·cos(α_v - π/2)
+        #     Y_luna = Y2[-1] + a_l·sin(α_v - π/2)
+        #   θ_0 = arctan2(Y2[-1]-Y_luna, X2[-1]-X_luna)  →  ángulo de inserción
+        #   θ(t) = θ_0 - n_l·t   →  sentido horario (θ decrece)
+        #   X3 = X_luna + a_l·cos(θ),  Y3 = Y_luna + a_l·sin(θ)
         dx   = float(X2[-1]) - float(X2[-2])
         dy   = float(Y2[-1]) - float(Y2[-2])
         av   = np.arctan2(dy, dx)
@@ -161,7 +185,15 @@ class MotorOrion:
         Y3   = Y_luna + a_l * np.sin(th3)
         Z3   = np.zeros(N3)
 
-        # F4 — Regreso (INTACTA)
+        # ── F4 — Regreso: elipse de transferencia de retorno ─────────────────
+        # Ecuación implementada: elipse calculada dinámicamente desde F3[-1]
+        #   dist_llegada = |F3[-1]|  →  radio del apoapsis de la elipse de retorno
+        #   r_peri = a1 = 6700 km    →  periapsis objetivo (órbita LEO)
+        #   a_R = (dist + r_peri) / 2          →  semieje mayor
+        #   e_R = (dist - r_peri) / (dist + r_peri)  →  excentricidad
+        #   r(θ) = a_R(1-e_R²) / (1 + e_R·cos(θ))
+        #   θ ∈ [π, 2π]  →  mitad inferior (apoapsis → periapsis)
+        #   Rotación α = arctan2(Yf3, Xf3) - π  →  conexión exacta con F3[-1]
         Xf3  = float(X3[-1]);  Yf3 = float(Y3[-1])
         d4   = np.sqrt(Xf3**2 + Yf3**2)
         aR   = (d4 + a1) / 2.0
@@ -174,8 +206,16 @@ class MotorOrion:
         Y4   = X4b * np.sin(alp) + Y4b * np.cos(alp)
         Z4   = np.zeros(N4)
 
-        # F5 — Reentrada: espiral descendente que termina en 3π (= π geométrico)
-        # Último punto: X5[-1] = 6371*cos(3π) = -6371, Y5[-1] = 0 → mismo que despegue
+        # ── F5 — Reentrada: espiral de decaimiento atmosférico ───────────────
+        # Ecuación implementada: decaimiento parabólico (simula arrastre aerodinámico)
+        #   Ecuación de arrastre de referencia: m·dv/dt = -½·ρ·Cd·A·v²
+        #   Aproximación paramétrica:
+        #     θ(t) = linspace(θ_llegada, 3π)  →  media vuelta descendente
+        #     t_norm ∈ [0,1]
+        #     r(t) = r_sup + (r_llegada - r_sup)·(1 - t_norm)²
+        #            →  decaimiento parabólico: arrastre crece en atmósfera densa
+        #     X5 = r·cos(θ),  Y5 = r·sin(θ)
+        #   Punto final: θ=3π → cos(3π)=-1 → X=-6371, Y=0 (mismo que despegue)
         Xf4  = float(X4[-1]);  Yf4 = float(Y4[-1])
         r_ll = np.sqrt(Xf4**2 + Yf4**2)
         theta_llegada = np.arctan2(Yf4, Xf4)
