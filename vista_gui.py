@@ -4,6 +4,9 @@ from tkinter import ttk, filedialog, messagebox
 import random
 import math
 import numpy as np
+import subprocess
+import sys
+import os
 
 # Importo Matplotlib para el renderizado profesional de matrices en R3
 import matplotlib
@@ -96,17 +99,20 @@ class InterfazChromaSys:
         self.frame_curvas = ttk.Frame(self.notebook, style="Tab.TFrame")
         self.frame_animacion = ttk.Frame(self.notebook, style="Tab.TFrame")
         self.frame_orion = ttk.Frame(self.notebook, style="Tab.TFrame")
+        # frame_crokis: contenedor interno del juego (no se agrega al notebook)
         self.frame_crokis = ttk.Frame(self.notebook, style="Tab.TFrame")
+        # Nueva pestaña unificada — reemplaza "8. Crokis" y "9. Simulador F1"
+        self.frame_arcade = ttk.Frame(self.notebook, style="Tab.TFrame")
 
-        self.notebook.add(self.frame_color, text='   1. Colores   ')
-        self.notebook.add(self.frame_imagen, text='   2. Imágenes   ')
-        self.notebook.add(self.frame_r2, text='   3. Geometría 2D   ')
-        self.notebook.add(self.frame_r3, text='   4. Geometría 3D   ') 
-        self.notebook.add(self.frame_curvas, text='   5. Curvas   ')
-        self.notebook.add(self.frame_animacion, text='   6. Animación   ')
-        self.notebook.add(self.frame_orion, text='   7. Misión Orion 3D   ')
-        self.notebook.add(self.frame_crokis, text='   8. Crokis   ')
-        
+        self.notebook.add(self.frame_color,    text='   1. Colores   ')
+        self.notebook.add(self.frame_imagen,   text='   2. Imágenes   ')
+        self.notebook.add(self.frame_r2,       text='   3. Geometría 2D   ')
+        self.notebook.add(self.frame_r3,       text='   4. Geometría 3D   ')
+        self.notebook.add(self.frame_curvas,   text='   5. Curvas   ')
+        self.notebook.add(self.frame_animacion,text='   6. Animación   ')
+        self.notebook.add(self.frame_orion,    text='   7. Misión Orion 3D   ')
+        self.notebook.add(self.frame_arcade,   text='   8. Arcade   ')
+
         # Disparo los métodos constructores de cada sección
         self.construir_menu_color()
         self.construir_menu_imagen()
@@ -115,7 +121,7 @@ class InterfazChromaSys:
         self.construir_menu_curvas()
         self.construir_menu_animacion()
         self.construir_menu_orion()
-        self.construir_menu_crokis()
+        self.construir_menu_arcade()
 
     # Configuro la identidad visual de los controles — Dark Mode espacial
     def configurar_estilos(self):
@@ -124,17 +130,17 @@ class InterfazChromaSys:
             style.theme_use('clam')
 
         # ── Paleta de colores ─────────────────────────────────────────────────
-        BG_DARK      = "#1A1D23"   # fondo principal (casi negro)
-        BG_PANEL     = "#22262F"   # fondo de paneles y pestañas
-        BG_CARD      = "#2A2F3B"   # fondo de tarjetas / LabelFrames
-        BG_INPUT     = "#1E2229"   # fondo de entradas de texto
-        ACCENT_BLUE  = "#00AEEF"   # azul neón (acento primario)
-        ACCENT_GOLD  = "#F0C040"   # dorado (acento secundario)
-        ACCENT_RED   = "#E05252"   # rojo de peligro
-        ACCENT_DARK  = "#0077A8"   # azul oscuro para hover
+        BG_DARK      = "#121212"   # fondo principal — negro puro cyberpunk
+        BG_PANEL     = "#1E1E1E"   # fondo de paneles y pestañas
+        BG_CARD      = "#252525"   # fondo de tarjetas / LabelFrames
+        BG_INPUT     = "#1A1A1A"   # fondo de entradas de texto
+        ACCENT_BLUE  = "#00FFFF"   # cian neón (acento primario)
+        ACCENT_GOLD  = "#FFD700"   # dorado (acento secundario)
+        ACCENT_RED   = "#FF4444"   # rojo de peligro
+        ACCENT_DARK  = "#009999"   # cian oscuro para hover
         TEXT_PRIMARY = "#E8EAF0"   # texto principal (casi blanco)
-        TEXT_MUTED   = "#7A8499"   # texto secundario / hints
-        BORDER       = "#3A3F4C"   # bordes sutiles
+        TEXT_MUTED   = "#6B7280"   # texto secundario / hints
+        BORDER       = "#333333"   # bordes sutiles
 
         # Actualiza el fondo de la ventana raíz
         self.root.configure(bg=BG_DARK)
@@ -158,11 +164,11 @@ class InterfazChromaSys:
         # ── Botones ───────────────────────────────────────────────────────────
         style.configure("TButton",
             font=('Segoe UI', 9, 'bold'),
-            foreground=BG_DARK, background=ACCENT_BLUE,
-            borderwidth=0, relief="flat", padding=(8, 5))
+            foreground="#000000", background=ACCENT_BLUE,
+            borderwidth=0, relief="flat", padding=(10, 6))
         style.map("TButton",
-            background=[('active', ACCENT_DARK), ('pressed', ACCENT_DARK)],
-            foreground=[('active', "#FFFFFF")])
+            background=[('active', "#33FFFF"), ('pressed', ACCENT_DARK)],
+            foreground=[('active', "#000000")])
 
         style.configure("Danger.TButton",
             background=ACCENT_RED, foreground="#FFFFFF",
@@ -2238,3 +2244,309 @@ class InterfazChromaSys:
         # Reiniciar el bucle de juego
         self._after_tick_id = self.root.after(200, self._tick_juego)
 
+
+    # ==================== MENÚ 9: SIMULADOR F1 ====================
+
+    # ==================== MENÚ 8: ARCADE DASHBOARD ====================
+
+    def construir_menu_arcade(self):
+        """
+        Dashboard unificado con 3 tarjetas de juego:
+          1. PAC-TESE (Crokis interactivo)
+          2. Simulador F1 (COTA)
+          3. Ronin Waves (juego_barcos.py)
+        """
+        BG_DARK   = "#121212"
+        BG_CARD   = "#1E1E1E"
+        BG_INNER  = "#252525"
+        ACCENT    = "#00FFFF"
+        GOLD      = "#FFD700"
+        CYAN      = "#00FFFF"
+        MUTED     = "#6B7280"
+        WHITE     = "#E8EAF0"
+        BORDER    = "#333333"
+
+        frame = self.frame_arcade
+        frame.configure(style="Tab.TFrame")
+
+        # ── Encabezado ────────────────────────────────────────────────────────
+        hdr = ttk.Frame(frame, style="Tab.TFrame")
+        hdr.pack(fill='x', padx=24, pady=(18, 6))
+        ttk.Label(hdr, text="🕹  Arcade Dashboard",
+                  style="Header.TLabel").pack(side='left')
+        ttk.Label(hdr,
+                  text="Selecciona un juego para iniciarlo",
+                  style="TLabel", foreground=MUTED).pack(side='left', padx=16)
+
+        ttk.Separator(frame, orient='horizontal').pack(fill='x', padx=24, pady=(0, 14))
+
+        # ── Contenedor de las 3 columnas ──────────────────────────────────────
+        cols_frame = ttk.Frame(frame, style="Tab.TFrame")
+        cols_frame.pack(fill='both', expand=True, padx=24, pady=4)
+        cols_frame.columnconfigure(0, weight=1, uniform="card")
+        cols_frame.columnconfigure(1, weight=1, uniform="card")
+        cols_frame.columnconfigure(2, weight=1, uniform="card")
+        cols_frame.columnconfigure(3, weight=1, uniform="card")
+        cols_frame.rowconfigure(0, weight=1)
+
+        # ── Helper: construir una tarjeta ─────────────────────────────────────
+        def make_card(parent, col, emoji, titulo, subtitulo, descripcion,
+                      controles, btn_texto, btn_style, btn_cmd, lbl_var_name):
+            outer = tk.Frame(parent, bg=BORDER, bd=1, relief="flat")
+            outer.grid(row=0, column=col, sticky='nsew', padx=10, pady=4)
+
+            inner = tk.Frame(outer, bg=BG_INNER)
+            inner.pack(fill='both', expand=True, padx=1, pady=1)
+
+            # Emoji grande
+            tk.Label(inner, text=emoji, font=('Segoe UI', 36),
+                     bg=BG_INNER, fg=WHITE).pack(pady=(20, 4))
+
+            # Título
+            tk.Label(inner, text=titulo,
+                     font=('Segoe UI', 14, 'bold'),
+                     bg=BG_INNER, fg=ACCENT).pack(pady=(0, 2))
+
+            # Subtítulo
+            tk.Label(inner, text=subtitulo,
+                     font=('Segoe UI', 9, 'italic'),
+                     bg=BG_INNER, fg=MUTED,
+                     wraplength=220, justify='center').pack(pady=(0, 10))
+
+            # Separador
+            tk.Frame(inner, bg=BORDER, height=1).pack(fill='x', padx=16, pady=4)
+
+            # Descripción
+            tk.Label(inner, text=descripcion,
+                     font=('Segoe UI', 9),
+                     bg=BG_INNER, fg=WHITE,
+                     wraplength=220, justify='center').pack(padx=14, pady=(4, 10))
+
+            # Controles
+            ctrl_frame = tk.Frame(inner, bg=BG_CARD,
+                                  highlightbackground=BORDER,
+                                  highlightthickness=1)
+            ctrl_frame.pack(fill='x', padx=14, pady=(0, 12))
+            tk.Label(ctrl_frame, text="Controles",
+                     font=('Segoe UI', 8, 'bold'),
+                     bg=BG_CARD, fg=GOLD).pack(anchor='w', padx=8, pady=(6, 2))
+            for tecla, accion in controles:
+                row = tk.Frame(ctrl_frame, bg=BG_CARD)
+                row.pack(fill='x', padx=8, pady=1)
+                tk.Label(row, text=tecla,
+                         font=('Consolas', 8, 'bold'),
+                         bg=BG_CARD, fg=CYAN,
+                         width=14, anchor='w').pack(side='left')
+                tk.Label(row, text=accion,
+                         font=('Segoe UI', 8),
+                         bg=BG_CARD, fg=WHITE,
+                         anchor='w').pack(side='left')
+            tk.Frame(ctrl_frame, bg=BG_CARD, height=6).pack()
+
+            # Botón de acción
+            btn = ttk.Button(inner, text=btn_texto,
+                             style=btn_style, command=btn_cmd,
+                             width=24)
+            btn.pack(pady=(6, 8), ipadx=10, ipady=8)
+
+            # Label de estado
+            lbl = tk.Label(inner, text="",
+                           font=('Consolas', 8),
+                           bg=BG_INNER, fg=MUTED)
+            lbl.pack(pady=(0, 16))
+            setattr(self, lbl_var_name, lbl)
+
+        # ── Tarjeta 1: PAC-TESE ───────────────────────────────────────────────
+        make_card(
+            cols_frame, col=0,
+            emoji="👻",
+            titulo="PAC-TESE",
+            subtitulo="Campus Interactivo",
+            descripcion=(
+                "Recorre el mapa del TESE, esquiva fantasmas y recolecta "
+                "puntos usando el algoritmo A* para navegación automática."
+            ),
+            controles=[
+                ("← ↑ ↓ →",    "Mover al jugador"),
+                ("Doble clic",  "Navegar automático"),
+                ("Reiniciar",   "Botón en la vista"),
+            ],
+            btn_texto="🎮  Jugar PAC-TESE",
+            btn_style="TButton",
+            btn_cmd=self._abrir_pactese,
+            lbl_var_name="lbl_estado_pactese",
+        )
+
+        # ── Tarjeta 2: Simulador F1 ───────────────────────────────────────────
+        self._f1_proceso = None
+        make_card(
+            cols_frame, col=1,
+            emoji="🏎",
+            titulo="Simulador F1",
+            subtitulo="Circuito de las Américas (COTA)",
+            descripcion=(
+                "Motor de físicas 2D independiente con cámara dinámica, "
+                "detección pixel-perfect de pista y telemetría en tiempo real."
+            ),
+            controles=[
+                ("↑  Arriba",   "Acelerar"),
+                ("↓  Abajo",    "Frenar / Reversa"),
+                ("← →",         "Girar"),
+                ("ESC",         "Cerrar"),
+            ],
+            btn_texto="🚦  Iniciar F1",
+            btn_style="Gold.TButton",
+            btn_cmd=self._lanzar_simulador_f1,
+            lbl_var_name="lbl_estado_f1",
+        )
+
+        # ── Tarjeta 3: Ronin Waves ────────────────────────────────────────────
+        self._barcos_proceso = None
+        make_card(
+            cols_frame, col=2,
+            emoji="⚓",
+            titulo="Ronin Waves",
+            subtitulo="Combate Naval Top-Down",
+            descripcion=(
+                "Sobrevive 60 segundos recolectando suministros mientras "
+                "te defiendes de flotas enemigas en alta mar."
+            ),
+            controles=[
+                ("← ↑ ↓ →",   "Mover la lancha"),
+                ("ESPACIO",    "Disparar"),
+                ("R",          "Reiniciar"),
+                ("ESC",        "Cerrar"),
+            ],
+            btn_texto="🌊  Iniciar Ronin Waves",
+            btn_style="TButton",
+            btn_cmd=self._lanzar_barcos,
+            lbl_var_name="lbl_estado_barcos",
+        )
+
+        # ── Tarjeta 4: Buscaminas Cyber-Grid ─────────────────────────────────
+        self._buscaminas_proceso = None
+        make_card(
+            cols_frame, col=3,
+            emoji="💣",
+            titulo="Buscaminas Cyber-Grid",
+            subtitulo="Despeja el tablero sin activar los pulsos",
+            descripcion=(
+                "Pon a prueba tu lógica. Despeja el tablero sin activar "
+                "los pulsos electromagnéticos. Implementa lógica recursiva avanzada."
+            ),
+            controles=[
+                ("Clic Izq",   "Revelar celda"),
+                ("Clic Der",   "Colocar bandera"),
+                ("R",          "Reiniciar"),
+                ("ESC",        "Cerrar"),
+            ],
+            btn_texto="💣  Iniciar Buscaminas",
+            btn_style="Danger.TButton",
+            btn_cmd=self._lanzar_buscaminas,
+            lbl_var_name="lbl_estado_buscaminas",
+        )
+
+        # ── Nota al pie ───────────────────────────────────────────────────────
+        ttk.Separator(frame, orient='horizontal').pack(fill='x', padx=24, pady=(10, 4))
+        ttk.Label(frame,
+                  text="Los juegos se abren en ventanas independientes y no bloquean ChromaSys.",
+                  style="TLabel", foreground=MUTED).pack(pady=(2, 10))
+
+    # ── Launchers ─────────────────────────────────────────────────────────────
+
+    def _abrir_pactese(self):
+        """Abre una ventana Toplevel con el juego PAC-TESE embebido."""
+        win = tk.Toplevel(self.root)
+        win.title("PAC-TESE — ChromaSys")
+        win.configure(bg="#0A0A0A")
+        win.geometry("900x700")
+
+        # Reutiliza frame_crokis como contenedor dentro del Toplevel
+        self.frame_crokis = ttk.Frame(win, style="Tab.TFrame")
+        self.frame_crokis.pack(fill='both', expand=True)
+
+        # Cancela timers previos si los hubiera
+        if self._after_tick_id:
+            self.root.after_cancel(self._after_tick_id)
+            self._after_tick_id = None
+        if self._after_ruta_id:
+            self.root.after_cancel(self._after_ruta_id)
+            self._after_ruta_id = None
+
+        self.construir_menu_crokis()
+        self.lbl_estado_pactese.config(text="✔  PAC-TESE abierto en ventana nueva.")
+
+        def on_close():
+            if self._after_tick_id:
+                self.root.after_cancel(self._after_tick_id)
+            if self._after_ruta_id:
+                self.root.after_cancel(self._after_ruta_id)
+            win.destroy()
+
+        win.protocol("WM_DELETE_WINDOW", on_close)
+
+    def _lanzar_simulador_f1(self):
+        """Lanza juego_f1.py como proceso independiente sin bloquear la GUI."""
+        if self._f1_proceso is not None and self._f1_proceso.poll() is None:
+            self.lbl_estado_f1.config(text="⚠  El simulador ya está en ejecución.")
+            return
+
+        ruta_juego = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "juego_f1.py")
+
+        if not os.path.isfile(ruta_juego):
+            self.lbl_estado_f1.config(
+                text="✗  No se encontró juego_f1.py.")
+            return
+
+        try:
+            flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            self._f1_proceso = subprocess.Popen(
+                [sys.executable, ruta_juego], creationflags=flags)
+            self.lbl_estado_f1.config(text="✔  Simulador iniciado correctamente.")
+        except Exception as e:
+            self.lbl_estado_f1.config(text=f"✗  Error al lanzar: {e}")
+
+    def _lanzar_barcos(self):
+        """Lanza juego_barcos.py como proceso independiente sin bloquear la GUI."""
+        if self._barcos_proceso is not None and self._barcos_proceso.poll() is None:
+            self.lbl_estado_barcos.config(text="⚠  Ronin Waves ya está en ejecución.")
+            return
+
+        ruta_juego = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "juego_barcos.py")
+
+        if not os.path.isfile(ruta_juego):
+            self.lbl_estado_barcos.config(
+                text="✗  No se encontró juego_barcos.py.")
+            return
+
+        try:
+            flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            self._barcos_proceso = subprocess.Popen(
+                [sys.executable, ruta_juego], creationflags=flags)
+            self.lbl_estado_barcos.config(text="✔  Ronin Waves iniciado correctamente.")
+        except Exception as e:
+            self.lbl_estado_barcos.config(text=f"✗  Error al lanzar: {e}")
+
+    def _lanzar_buscaminas(self):
+        """Lanza juego_buscaminas.py como proceso independiente sin bloquear la GUI."""
+        if self._buscaminas_proceso is not None and self._buscaminas_proceso.poll() is None:
+            self.lbl_estado_buscaminas.config(text="⚠  Buscaminas ya está en ejecución.")
+            return
+
+        ruta_juego = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "juego_buscaminas.py")
+
+        if not os.path.isfile(ruta_juego):
+            self.lbl_estado_buscaminas.config(
+                text="✗  No se encontró juego_buscaminas.py.")
+            return
+
+        try:
+            flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            self._buscaminas_proceso = subprocess.Popen(
+                [sys.executable, ruta_juego], creationflags=flags)
+            self.lbl_estado_buscaminas.config(text="✔  Buscaminas iniciado correctamente.")
+        except Exception as e:
+            self.lbl_estado_buscaminas.config(text=f"✗  Error al lanzar: {e}")

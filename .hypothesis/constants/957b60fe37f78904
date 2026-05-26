@@ -1,0 +1,4 @@
+# file: C:\Users\vzdan\OneDrive\Documentos\Cosas para la uni\GRAFICACIÓN\ProyectoParte1\juego_buscaminas.py
+# hypothesis_version: 6.151.9
+
+[100, '#00AEEF', '#00E5FF', '#0A0E14', '#0D1117', '#121212', '#1E2A3A', '#2E4A6A', '#39FF14', '#BF5FFF', '#E8EAF0', '#F0C040', '#FF0040', '#FF3131', '#FF8C00', '#FFFFFF', 'ACTIVA', 'BANDERA', 'ESPERA', 'GAME_OVER', 'OCULTA', 'REVELADA', 'VICTORIA', '__main__']
